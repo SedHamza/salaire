@@ -104,6 +104,16 @@
     const c = cycle(S, month), moves = live(S.moves).filter(m => m.date >= c.start && m.date < c.next);
     return { month, moves, put: sum(moves.filter(m => m.amount > 0), m => m.amount), out: sum(moves.filter(m => m.amount < 0), m => m.amount), net: sum(moves, m => m.amount), end: balance(S, '', c.next) };
   }
+  // Road to a goal: month-end balances so far, then the same average monthly saving carried forward.
+  function goalPath(S, goal, date) {
+    const t = today(S, date), held = !goal.acc || (S.set.plan && S.set.plan.acc === goal.acc) ? t.reserve : 0;
+    const past = months(S, date, 6).map(m => { const c = cycle(S, m), end = balance(S, goal.acc, c.next); return { month: m, v: end, net: r2(end - balance(S, goal.acc, c.start)) }; });
+    const cur = past[past.length - 1], from = r2(cur.v + held), pace = r2((sum(past, x => x.net) + held) / past.length);
+    const reached = cur.v >= goal.target, left = reached ? 0 : pace > 0 ? Math.max(0, Math.ceil((goal.target - from) / pace)) : null;
+    const next = [];
+    if (!reached && pace > 0) for (let i = 1; i <= Math.min(12, Math.max(1, left)); i++) next.push({ month: addMonth(cur.month, i), v: r2(from + pace * i) });
+    return { past, next, now: cur.v, pace, reached, left, when: left === null ? null : addMonth(cur.month, left), missing: r2(Math.max(0, goal.target - cur.v)) };
+  }
   function months(S, date, max) {
     const out = [], first = S.set.salaries[0].from;
     for (let m = cycleAt(S, date).month; m >= first && out.length < max; m = addMonth(m, -1)) out.unshift(m);
@@ -134,6 +144,6 @@
     return out;
   }
 
-  const L = { iso, parse, days, addDays, addMonth, r2, sum, live, COLLS, empty, at, setFrom, cycle, cycleAt, billsFor, summary, today, pace, forecast, balance, months, leftover, planFor, savingsOf, amount, revert };
+  const L = { iso, parse, days, addDays, addMonth, r2, sum, live, COLLS, empty, at, setFrom, cycle, cycleAt, billsFor, summary, today, pace, forecast, balance, months, leftover, planFor, savingsOf, goalPath, amount, revert };
   if (typeof module !== 'undefined') module.exports = L; else root.L = L;
 })(this);

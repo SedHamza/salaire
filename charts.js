@@ -38,5 +38,13 @@
       + `<path class="s3" d="${path(pts)}"/><circle class="dot3" cx="${last[0]}" cy="${last[1]}" r="5"/>`
       + d.rows.map((r, i) => (d.rows.length < 7 || (d.rows.length - 1 - i) % 2 === 0 ? `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(r.name)}</text>` : '') + hit(x(i), band, r.tip)).join(''));
   }
-  window.Charts = { pace, columns, growth };
+  // d.past solid, d.next dashed from the last known point, d.goal as a reference line.
+  function road(w, d) {
+    const all = [...d.past, ...d.next], v = all.map(r => r.v), f = frame(w, Math.min(...v), Math.max(...v, d.goal)), band = (f.x1 - f.x0) / all.length, x = i => f.x0 + band * (i + .5);
+    const pts = v.map((a, i) => [x(i), f.y(a)]), n = d.past.length, last = pts[n - 1], every = Math.ceil(all.length / Math.max(2, Math.floor((f.x1 - f.x0) / 42)));
+    return svg(w, d.label, f.grid + `<line class="ref" x1="${f.x0}" x2="${f.x1}" y1="${f.y(d.goal)}" y2="${f.y(d.goal)}"/><text x="${f.x0 + 4}" y="${Math.max(11, f.y(d.goal) - 6)}">${esc(d.goalName)}</text>`
+      + (d.next.length ? `<path class="s3 soon" d="${path(pts.slice(n - 1))}"/>` : '') + `<path class="s3" d="${path(pts.slice(0, n))}"/><circle class="dot3" cx="${last[0]}" cy="${last[1]}" r="5"/>`
+      + all.map((r, i) => (i % every === 0 ? `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(r.name)}</text>` : '') + hit(x(i), band, r.tip)).join(''));
+  }
+  window.Charts = { pace, columns, growth, road };
 })();

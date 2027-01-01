@@ -13,7 +13,7 @@
 
   // S = decrypted data, key = data key. Both are only in memory and disappear on lock.
   let S = null, key = null, raw = null, vault = read(VAULT), mode = vault ? (read(PIN) ? 'lock' : 'password') : 'welcome';
-  let tab = 'today', shown = null, undo = null, timer, used = Date.now(), newKey = '', draft = null, job = Promise.resolve(), drawn = now(), plots = [];
+  let tab = 'today', goalPick = '', shown = null, undo = null, timer, used = Date.now(), newKey = '', draft = null, job = Promise.resolve(), drawn = now(), plots = [];
   I.set(localStorage.getItem(LANG) || 'en');
 
   /* ---------- storage ---------- */
@@ -62,6 +62,18 @@
   const accSelect = (name = 'acc', all, val) => `<label>${t('account')}<select name="${name}">${all ? `<option value="">${t('allAcc')}</option>` : ''}${L.live(S.accounts).map(a => `<option value="${esc(a.id)}" ${a.id === val ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`;
 
   const heldCard = d => d.reserve > 0 ? `<div class="card"><p>${t('held', { a: `<b>${dh(d.reserve)}</b>`, b: esc((S.accounts.find(a => a.id === S.set.plan.acc) || {}).name) })}</p><div class="row">${btn('moved', t('moved'))}${btn('planedit', t('edit'), '', 'link')}${btn('planoff', t('remove'), '', 'link')}</div></div>` : '';
+
+  function roadCard() {
+    const goals = L.live(S.goals), g = goals.find(x => x.id === goalPick) || goals[0];
+    if (!g) return `<section class="card"><h3>${t('road')}</h3><p class="mute">${t('roadNone')}</p></section>`;
+    const r = L.goalPath(S, g, now()), short = m => my(m, { month: 'short' }), row = (x, k) => ({ ...x, name: short(x.month), tip: `${my(x.month)}\n${dh(x.v)} ${t(k)}\n${dh(g.target)} ${t('goal')}` });
+    const text = r.reached ? t('got') : r.left === null ? t('flat') : r.left > 120 ? t('far', { a: dh(r.pace) }) : t('arrive', { a: dh(r.pace), m: my(r.when) });
+    return `<section class="card"><h3>${t('road')}</h3>${goals.length > 1 ? `<select data-goal aria-label="${t('goal')}">${goals.map(x => `<option value="${esc(x.id)}" ${x.id === g.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}
+      <p class="${r.reached || r.pace > 0 ? 'ok' : 'bad'}"><b>${r.reached ? '✓ ' : ''}${text}</b></p>${r.reached ? '' : `<p class="mute">${t('missing', { a: dh(r.missing) })}</p>`}
+      <div class="legend"><span><b class="ln" style="color:var(--c3)"></b>${t('savings')}</span>${r.next.length ? `<span><b class="ln dots" style="color:var(--c3)"></b>${t('forecast')}</span>` : ''}<span><b class="ln dash" style="color:var(--mute)"></b>${t('goal')}</span></div>
+      ${plot('road', { past: r.past.map(x => row(x, 'savings')), next: r.next.map(x => row(x, 'forecast')), goal: g.target, goalName: `${g.name} ${dh(g.target)}`, label: t('road') })}
+      ${table([t('month'), t('savings'), t('forecast')], [...r.past.map(x => [my(x.month), dh(x.v), '']), ...r.next.map(x => [my(x.month), '', dh(x.v)])])}</section>`;
+  }
 
   function paceCard(month) {
     const p = L.pace(S, month, now()), over = p.over > 0;
@@ -120,7 +132,7 @@
         ${list(accs.map(a => item(esc(a.name), '', dh(L.balance(S, a.id)), del('accounts', a.id), 'bank')), t('noAcc'))}
         ${box(t('addAcc'), `<form data-form="account">${field(t('name'), 'name', 'required maxlength="60"')}${money(t('now'), 'open')}${go('add')}</form>`, !accs.length)}
         ${accs.length ? `<h2>${t('monthly')}</h2>${heldCard(d)}${d.planned && !d.reserve ? `<p class="ok">✓ ${t('movedOk')}</p>` : ''}<form class="card" data-form="plan"><p class="mute">${t('monthlyText')}</p><div class="two">${money(t('amount'), 'amount', `required value="${L.planFor(S, d.month) ?? ''}"`)}<label>${t('forWhen')}<select name="when"><option value="0">${t('onlyThis')}</option><option value="1" ${plan && plan.amount ? 'selected' : ''}>${t('always')}</option></select></label></div>${accSelect('acc', false, plan && plan.acc)}${go()}</form><h2>${t('move')}</h2><form class="card" data-form="move"><div class="two">${accSelect()}${money(t('amount'))}</div>${field(t('reason'), 'reason', 'maxlength="60"')}${check(t('budget'), 'budget', true)}<div class="row"><button value="1" style="flex:1">${t('put')}</button><button value="-1" style="flex:1">${t('take')}</button></div></form>` : ''}`,
-        `<h2>${t('goals')}</h2>${list(goals.map(g => { const b = L.balance(S, g.acc), p = Math.max(0, Math.min(100, Math.floor(b / g.target * 100))); return `<li><div class="item"><div>${esc(g.name)}<div class="mute">${t('ofT', { a: dh(b), b: dh(g.target) })}</div></div><span class="amt">${p}%</span>${del('goals', g.id)}</div><div class="meter"><i style="width:${p}%"></i></div></li>`; }), t('noGoals'))}
+        `${accs.length ? roadCard() : ''}<h2>${t('goals')}</h2>${list(goals.map(g => { const b = L.balance(S, g.acc), p = Math.max(0, Math.min(100, Math.floor(b / g.target * 100))); return `<li><div class="item"><div>${esc(g.name)}<div class="mute">${t('ofT', { a: dh(b), b: dh(g.target) })}</div></div><span class="amt">${p}%</span>${del('goals', g.id)}</div><div class="meter"><i style="width:${p}%"></i></div></li>`; }), t('noGoals'))}
         ${box(t('addGoal'), `<form data-form="goal">${field(t('name'), 'name', 'required maxlength="60"')}<div class="two">${money(t('target'), 'target')}${accSelect('acc', true)}</div>${go('add')}</form>`)}
         ${accs.length ? `<h2>${t('byMonth')}</h2><ul class="list">${L.months(S, now(), 120).reverse().map(m => { const x = L.savingsOf(S, m), sign = x.net > 0 ? '+' : ''; return `<li><details ${m === d.month ? 'open' : ''}><summary><span class="item" style="display:inline-flex;width:calc(100% - 24px)"><span><b>${my(m)}</b></span><span class="amt ${x.net < 0 ? 'bad' : x.net > 0 ? 'ok' : ''}">${sign}${dh(x.net)}</span></span><span class="mute" style="display:block">${t('inOut', { a: dh(x.put), b: dh(-x.out) })}<br>${t(m === d.month ? 'soFar' : 'atEnd', { a: dh(x.end) })}</span></summary>${x.moves.length ? byDate(x.moves).map(v => `<div class="item" style="border-top:1px solid var(--line);margin-top:8px;padding-top:4px"><div>${esc(v.reason || t(v.amount > 0 ? 'put' : 'take'))}<div class="mute">${day(v.date)} · ${esc(name(v.acc))}</div></div><span class="amt">${v.amount > 0 ? '+' : ''}${dh(v.amount)}</span>${del('moves', v.id)}</div>`).join('') : `<p class="mute">${t('noMoves')}</p>`}</details></li>`; }).join('')}</ul>` : ''}`);
     },
@@ -306,6 +318,7 @@
     if ('lang' in d) { I.set(e.target.value); localStorage.setItem(LANG, I.code); draw(); }
     if (!S) return;
     if (d.paid) { const before = structuredClone(S), x = L.billsFor(S, shown).find(y => y.bill.id === d.paid); mark(d.paid, { paid: e.target.checked }); commit(x.estimate && e.target.checked ? t('real') + '?' : '', before); }
+    if ('goal' in d) { goalPick = e.target.value; draw(); }
     if ('month' in d) { shown = e.target.value; draw(); }
     if (e.target.name === 'title') suggest(e.target.value);
   });

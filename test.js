@@ -74,6 +74,18 @@ test('a different saving each month, and taking some back', () => {
   a.deepEqual([d.put, d.out, d.net, d.end], [1000, -1500, -500, 1500]); a.deepEqual([j.net, j.end], [300, 1800]);
   a.equal(L.summary(s, '2026-12').pool, 8600);
 });
+test('road to a goal', () => {
+  const s = mk(8100, 1, '2026-11', { accounts: [{ id: 'b', open: 1000 }, { id: 'c', open: 50 }], moves: [
+    { id: '1', acc: 'b', amount: 1000, date: '2026-11-05', budget: true }, { id: '2', acc: 'b', amount: -400, date: '2026-12-05', budget: true }, { id: '3', acc: 'b', amount: 600, date: '2027-01-02', budget: true }] });
+  let g = L.goalPath(s, { target: 3000, acc: 'b' }, '2027-01-10');
+  a.deepEqual(g.past.map(x => x.v), [2000, 1600, 2200]); a.equal(g.pace, 400); a.equal(g.left, 2); a.equal(g.when, '2027-03'); a.deepEqual(g.next.map(x => x.v), [2600, 3000]);
+  a.equal(L.goalPath(s, { target: 3000, acc: '' }, '2027-01-10').now, 2250);
+  a.equal(L.goalPath(s, { target: 2000, acc: 'b' }, '2027-01-10').reached, true);
+  a.equal(L.goalPath(s, { target: 100, acc: 'c' }, '2027-01-10').when, null);
+  s.set.plan = { amount: 0, acc: 'b', only: { '2027-01': 900 } }; // 300 more still to move this month
+  g = L.goalPath(s, { target: 3000, acc: 'b' }, '2027-01-10'); a.equal(g.pace, 500); a.equal(g.left, 1);
+  a.equal(L.goalPath(s, { target: 1e6, acc: 'b' }, '2027-01-10').next.length, 12);
+});
 test('leftover and forecast', () => {
   const s = mk(3100, 1, '2026-12', { exp: [ex('2026-12-05', 3000), ex('2027-01-02', 800)] });
   a.deepEqual(L.leftover(s, '2027-01-04'), { month: '2026-12', left: 100 });
