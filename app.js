@@ -13,7 +13,7 @@
 
   // S = decrypted data, key = data key. Both are only in memory and disappear on lock.
   let S = null, key = null, raw = null, vault = read(VAULT), mode = vault ? (read(PIN) ? 'lock' : 'password') : 'welcome';
-  let tab = 'today', goalPick = '', shown = null, undo = null, timer, used = Date.now(), newKey = '', draft = null, job = Promise.resolve(), drawn = now(), plots = [];
+  let tab = 'today', goalPick = '', typePick = '', shown = null, undo = null, timer, used = Date.now(), newKey = '', draft = null, job = Promise.resolve(), drawn = now(), plots = [];
   I.set(localStorage.getItem(LANG) || 'en');
 
   /* ---------- storage ---------- */
@@ -75,6 +75,21 @@
       ${table([t('month'), t('savings'), t('forecast')], [...r.past.map(x => [my(x.month), dh(x.v), '']), ...r.next.map(x => [my(x.month), '', dh(x.v)])])}</section>`;
   }
 
+  function typeCard(list, s) {
+    const types = ['bills', ...allCats()].filter(c => c === typePick || L.typeTrend(S, c, list).rows.some(r => r.v > 0)), name = c => c === 'bills' ? t('bills') : catName(c);
+    if (!types.length) return '';
+    const top = Object.entries(s.cats).sort((a, b) => b[1] - a[1])[0], c = types.includes(typePick) ? typePick : top ? top[0] : types[0], r = L.typeTrend(S, c, list), d = r.usual === null ? 0 : L.r2(r.now - r.usual);
+    return `<section class="card"><h3>${t('typeG')}</h3><select data-type aria-label="${t('type')}">${types.map(x => `<option value="${esc(x)}" ${x === c ? 'selected' : ''}>${esc(name(x))}</option>`).join('')}</select>
+      ${r.usual === null || (d <= 0 && s.month === cur()) ? '' : `<p class="${d > 0 ? 'bad' : 'ok'}"><b>${d > 0 ? '▲ ' : d < 0 ? '▼ ' : ''}${d ? t(d > 0 ? 'moreU' : 'lessU', { a: dh(Math.abs(d)) }) : t('sameU')}</b></p>`}
+      <div class="facts" style="border:0"><div><span>${my(s.month)}</span><b>${dh(r.now)}</b></div><div><span>${t('share')}</span><b>${r.share}%</b></div><div><span>${t('times')}</span><b>${r.count}</b></div>${r.usual === null ? '' : `<div><span>${t('usual')}</span><b>${dh(r.usual)}</b></div>`}${r.biggest ? `<div><span>${t('biggest')}</span><b>${dh(r.biggest.amount)}</b>${r.biggest.title ? `<small>${esc(r.biggest.title)}</small>` : ''}</div>` : ''}</div>
+      ${plot('columns', { single: true, label: name(c), rows: r.rows.map(x => ({ name: my(x.month, { month: 'short' }), a: x.v, tip: `${my(x.month)}\n${dh(x.v)}` })) })}${table([t('month'), name(c)], r.rows.map(x => [my(x.month), dh(x.v)]))}</section>`;
+  }
+  function inOutCard() {
+    const rows = L.months(S, now(), 6).map(m => L.savingsOf(S, m)); if (!rows.some(r => r.moves.length)) return '';
+    return `<section class="card"><h3>${t('ioG')}</h3><p class="mute">${t('ioSum', { a: dh(-L.sum(rows, r => r.out)) })}</p><div class="legend"><span><b style="background:var(--c3)"></b>${t('put')}</span><span><b style="background:var(--c2)"></b>${t('take')}</span></div>
+      ${plot('columns', { colors: ['f3', 'f2'], label: t('ioG'), rows: rows.map(r => ({ name: my(r.month, { month: 'short' }), a: r.put, b: -r.out, tip: `${my(r.month)}\n+${dh(r.put)} ${t('put')}\n${dh(r.out)} ${t('take')}` })) })}${table([t('month'), t('put'), t('take')], rows.map(r => [my(r.month), dh(r.put), dh(-r.out)]))}</section>`;
+  }
+
   function paceCard(month) {
     const p = L.pace(S, month, now()), over = p.over > 0;
     return `<section class="card"><h3>${t('pace')}</h3><p class="${over ? 'bad' : 'ok'}"><b>${over ? '▲' : '✓'} ${t(over ? 'over' : 'under', { a: dh(Math.abs(p.over)) })}</b></p>
@@ -134,7 +149,7 @@
         ${accs.length ? `<h2>${t('monthly')}</h2>${heldCard(d)}${d.planned && !d.reserve ? `<p class="ok">✓ ${t('movedOk')}</p>` : ''}<form class="card" data-form="plan"><p class="mute">${t('monthlyText')}</p><div class="two">${money(t('amount'), 'amount', `required value="${L.planFor(S, d.month) ?? ''}"`)}<label>${t('forWhen')}<select name="when"><option value="0">${t('onlyThis')}</option><option value="1" ${plan && plan.amount ? 'selected' : ''}>${t('always')}</option></select></label></div>${accSelect('acc', false, plan && plan.acc)}${go()}</form><h2>${t('move')}</h2><form class="card" data-form="move"><div class="two">${accSelect()}${money(t('amount'))}</div>${field(t('reason'), 'reason', 'maxlength="60"')}${check(t('budget'), 'budget', true)}<div class="row"><button value="1" style="flex:1">${t('put')}</button><button value="-1" style="flex:1">${t('take')}</button></div></form>` : ''}`,
         `${accs.length ? roadCard() : ''}<h2>${t('goals')}</h2>${list(goals.map(g => { const b = L.balance(S, g.acc), p = Math.max(0, Math.min(100, Math.floor(b / g.target * 100))); return `<li><div class="item"><div>${esc(g.name)}<div class="mute">${t('ofT', { a: dh(b), b: dh(g.target) })}</div></div><span class="amt">${p}%</span>${del('goals', g.id)}</div><div class="meter"><i style="width:${p}%"></i></div></li>`; }), t('noGoals'))}
         ${box(t('addGoal'), `<form data-form="goal">${field(t('name'), 'name', 'required maxlength="60"')}<div class="two">${money(t('target'), 'target')}${accSelect('acc', true)}</div>${go('add')}</form>`)}
-        ${accs.length ? `<h2>${t('byMonth')}</h2><ul class="list">${L.months(S, now(), 120).reverse().map(m => { const x = L.savingsOf(S, m), sign = x.net > 0 ? '+' : ''; return `<li><details ${m === d.month ? 'open' : ''}><summary><span class="item" style="display:inline-flex;width:calc(100% - 24px)"><span><b>${my(m)}</b></span><span class="amt ${x.net < 0 ? 'bad' : x.net > 0 ? 'ok' : ''}">${sign}${dh(x.net)}</span></span><span class="mute" style="display:block">${t('inOut', { a: dh(x.put), b: dh(-x.out) })}<br>${t(m === d.month ? 'soFar' : 'atEnd', { a: dh(x.end) })}</span></summary>${x.moves.length ? byDate(x.moves).map(v => `<div class="item" style="border-top:1px solid var(--line);margin-top:8px;padding-top:4px"><div>${esc(v.reason || t(v.amount > 0 ? 'put' : 'take'))}<div class="mute">${day(v.date)} · ${esc(name(v.acc))}</div></div><span class="amt">${v.amount > 0 ? '+' : ''}${dh(v.amount)}</span>${del('moves', v.id)}</div>`).join('') : `<p class="mute">${t('noMoves')}</p>`}</details></li>`; }).join('')}</ul>` : ''}`);
+        ${inOutCard()}${accs.length ? `<h2>${t('byMonth')}</h2><ul class="list">${L.months(S, now(), 120).reverse().map(m => { const x = L.savingsOf(S, m), sign = x.net > 0 ? '+' : ''; return `<li><details ${m === d.month ? 'open' : ''}><summary><span class="item" style="display:inline-flex;width:calc(100% - 24px)"><span><b>${my(m)}</b></span><span class="amt ${x.net < 0 ? 'bad' : x.net > 0 ? 'ok' : ''}">${sign}${dh(x.net)}</span></span><span class="mute" style="display:block">${t('inOut', { a: dh(x.put), b: dh(-x.out) })}<br>${t(m === d.month ? 'soFar' : 'atEnd', { a: dh(x.end) })}</span></summary>${x.moves.length ? byDate(x.moves).map(v => `<div class="item" style="border-top:1px solid var(--line);margin-top:8px;padding-top:4px"><div>${esc(v.reason || t(v.amount > 0 ? 'put' : 'take'))}<div class="mute">${day(v.date)} · ${esc(name(v.acc))}</div></div><span class="amt">${v.amount > 0 ? '+' : ''}${dh(v.amount)}</span>${del('moves', v.id)}</div>`).join('') : `<p class="mute">${t('noMoves')}</p>`}</details></li>`; }).join('')}</ul>` : ''}`);
     },
     stats() {
       const ms = L.months(S, now(), 120); if (!ms.includes(shown)) shown = cur();
@@ -148,7 +163,7 @@
       const goal = L.live(S.goals).find(g => !g.acc), ranked = o => Object.entries(o).sort((a, b) => b[1] - a[1]);
       return `${pick(ms, shown)}<div class="facts tiles"><div><span>${t('avg')}</span><b>${dh(L.r2(s.spent / past))}</b></div><div><span>${t('biggest')}</span><b>${big ? dh(big.amount) : '–'}</b>${big ? `<small>${esc(big.title || catName(big.cat))}</small>` : ''}</div><div><span>${t('dayMost')}</span><b>${top ? new Date(2023, 0, 1 + +top[0]).toLocaleDateString(I.locale, { weekday: 'long' }) : '–'}</b></div>${f !== null ? `<div><span>${t('fore')}</span><b class="${f < 0 ? 'bad' : 'ok'}">${f < 0 ? '' : '+'}${dh(f)}</b></div>` : ''}</div>`
         + cols(`${paceCard(shown)}<section class="card"><h3>${t('catsG')}</h3>${ids.length ? `${p ? `<div class="legend"><span><b style="background:var(--c1)"></b>${my(shown)}</span><span><b style="background:var(--axis)"></b>${t('lastM')}</span></div>` : ''}${ids.map(c => `<div class="hb"><div class="item"><div>${esc(catName(c))}</div><span class="amt">${dh(s.cats[c] || 0)}</span></div><i style="width:${(s.cats[c] || 0) / max * 100}%"></i>${p ? `<i class="prev" style="width:${(p.cats[c] || 0) / max * 100}%"></i>` : ''}</div>`).join('')}${p ? table(['', my(shown), my(ms[i - 1])], ids.map(c => [catName(c), dh(s.cats[c] || 0), dh(p.cats[c] || 0)])) : ''}` : `<p class="mute">${t('noData')}</p>`}</section>`,
-          `<section class="card"><h3>${t('sixG')}</h3><div class="legend"><span><b style="background:var(--c1)"></b>${t('spent')}</span><span><b style="background:var(--c3)"></b>${t('put2')}</span></div>${plot('columns', { rows: six, label: t('sixG') })}${table([t('month'), t('spent'), t('put2')], six.map(x => [my(x.m), dh(x.a), dh(x.b)]))}</section>
+          `${typeCard(ms.slice(Math.max(0, i - 5), i + 1), s)}<section class="card"><h3>${t('sixG')}</h3><div class="legend"><span><b style="background:var(--c1)"></b>${t('spent')}</span><span><b style="background:var(--c3)"></b>${t('put2')}</span></div>${plot('columns', { rows: six, label: t('sixG') })}${table([t('month'), t('spent'), t('put2')], six.map(x => [my(x.m), dh(x.a), dh(x.b)]))}</section>
           <section class="card"><h3>${t('savG')}</h3>${L.live(S.accounts).length ? plot('growth', { rows: grow, goal: goal && goal.target, goalName: goal && `${goal.name} ${dh(goal.target)}`, label: t('savG') }) + table([t('month'), t('savTotal')], grow.map(x => [my(x.m), dh(x.v)])) : `<p class="mute">${t('noAcc')}</p>`}</section>
           ${Object.keys(s.subs).length ? `<h2>${t('transportG')}</h2>${list(ranked(s.subs).map(([k, v]) => item(t('t_' + k), '', dh(v))), '')}` : ''}${Object.keys(s.shops).length ? `<h2>${t('shops')}</h2>${list(ranked(s.shops).slice(0, 10).map(([k, v]) => item(esc(k), '', dh(v))), '')}` : ''}`);
     },
@@ -318,6 +333,7 @@
     if ('lang' in d) { I.set(e.target.value); localStorage.setItem(LANG, I.code); draw(); }
     if (!S) return;
     if (d.paid) { const before = structuredClone(S), x = L.billsFor(S, shown).find(y => y.bill.id === d.paid); mark(d.paid, { paid: e.target.checked }); commit(x.estimate && e.target.checked ? t('real') + '?' : '', before); }
+    if ('type' in d) { typePick = e.target.value; draw(); }
     if ('goal' in d) { goalPick = e.target.value; draw(); }
     if ('month' in d) { shown = e.target.value; draw(); }
     if (e.target.name === 'title') suggest(e.target.value);

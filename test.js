@@ -86,6 +86,13 @@ test('road to a goal', () => {
   g = L.goalPath(s, { target: 3000, acc: 'b' }, '2027-01-10'); a.equal(g.pace, 500); a.equal(g.left, 1);
   a.equal(L.goalPath(s, { target: 1e6, acc: 'b' }, '2027-01-10').next.length, 12);
 });
+test('one type over the months', () => {
+  const s = mk(5000, 1, '2026-12', { exp: [ex('2026-12-05', 100, { cat: 'food' }), ex('2027-01-02', 50, { cat: 'food' }), ex('2027-01-03', 150, { cat: 'food', title: 'X' }), ex('2027-01-03', 100, { cat: 'home' })], bills: [{ id: 'g', name: 'ChatGPT', since: '2026-12', amounts: [{ from: '2026-12', amount: 200 }] }] });
+  const ms = ['2026-12', '2027-01'], f = L.typeTrend(s, 'food', ms), b = L.typeTrend(s, 'bills', ms);
+  a.deepEqual([f.rows.map(r => r.v), f.now, f.count, f.share, f.usual, f.biggest.title], [[100, 200], 200, 2, 40, 100, 'X']);
+  a.deepEqual([b.rows.map(r => r.v), b.share, b.biggest.title], [[200, 200], 40, 'ChatGPT']);
+  a.equal(L.typeTrend(s, 'food', ['2026-12']).usual, null); a.equal(L.typeTrend(s, 'health', ms).biggest, null);
+});
 test('leftover and forecast', () => {
   const s = mk(3100, 1, '2026-12', { exp: [ex('2026-12-05', 3000), ex('2027-01-02', 800)] });
   a.deepEqual(L.leftover(s, '2027-01-04'), { month: '2026-12', left: 100 });

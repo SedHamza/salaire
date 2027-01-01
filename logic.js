@@ -114,6 +114,15 @@
     if (!reached && pace > 0) for (let i = 1; i <= Math.min(12, Math.max(1, left)); i++) next.push({ month: addMonth(cur.month, i), v: r2(from + pace * i) });
     return { past, next, now: cur.v, pace, reached, left, when: left === null ? null : addMonth(cur.month, left), missing: r2(Math.max(0, goal.target - cur.v)) };
   }
+  // One type of spending over several months; 'bills' is a type too. The last month is the one being looked at.
+  function typeTrend(S, type, list) {
+    const rows = list.map(m => {
+      const s = summary(S, m), items = type === 'bills' ? s.bills.filter(b => b.amount > 0).map(b => ({ amount: b.amount, title: b.bill.name })) : s.exp.filter(e => e.cat === type);
+      return { month: m, v: sum(items, x => x.amount), items, all: r2(s.spent + s.billTotal) };
+    });
+    const last = rows[rows.length - 1], before = rows.slice(0, -1);
+    return { rows, now: last.v, count: last.items.length, share: last.all > 0 ? Math.round(last.v / last.all * 100) : 0, usual: before.length ? r2(sum(before, r => r.v) / before.length) : null, biggest: last.items.reduce((a, x) => !a || x.amount > a.amount ? x : a, null) };
+  }
   function months(S, date, max) {
     const out = [], first = S.set.salaries[0].from;
     for (let m = cycleAt(S, date).month; m >= first && out.length < max; m = addMonth(m, -1)) out.unshift(m);
@@ -144,6 +153,6 @@
     return out;
   }
 
-  const L = { iso, parse, days, addDays, addMonth, r2, sum, live, COLLS, empty, at, setFrom, cycle, cycleAt, billsFor, summary, today, pace, forecast, balance, months, leftover, planFor, savingsOf, goalPath, amount, revert };
+  const L = { iso, parse, days, addDays, addMonth, r2, sum, live, COLLS, empty, at, setFrom, cycle, cycleAt, billsFor, summary, today, pace, forecast, balance, months, leftover, planFor, savingsOf, goalPath, typeTrend, amount, revert };
   if (typeof module !== 'undefined') module.exports = L; else root.L = L;
 })(this);
