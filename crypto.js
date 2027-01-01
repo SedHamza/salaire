@@ -29,10 +29,11 @@
 
   const ABC = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
   const newRecovery = () => Array.from(rnd(32), x => ABC[x & 31]).join('').match(/.{4}/g).join('-');
+  const newCode = () => Array.from(rnd(24), x => ABC[x & 31]).join('').match(/.{4}/g).join('-'); // 120 random bits
   const tidy = t => t.toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/[^0-9A-Z]/g, '');
   const sealJson = (k, o) => seal(k, enc.encode(JSON.stringify(o)), 'data');
   const openJson = async (k, box) => JSON.parse(new TextDecoder().decode(await open(k, box, 'data')));
 
-  const C = { rnd, key, lock, unlock, newRecovery, tidy, sealJson, openJson };
+  const C = { rnd, key, lock, unlock, newRecovery, newCode, tidy, sealJson, openJson };
   if (typeof module !== 'undefined') module.exports = C; else root.C = C;
 })(this);

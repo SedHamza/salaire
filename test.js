@@ -138,3 +138,23 @@ test('two readings must agree on the total', () => {
   const d = merge([x(39.95), x(89.95), x(null, false)]); a.equal(d.sure, false); a.deepEqual(d.others, [89.95]);
   a.equal(merge([x(null, false)]).total, null);
 });
+
+const assert = a;
+test('sync: newest change of each record wins, same result on both devices', () => {
+  const a = L.empty(), b = L.empty();
+  a.set = { ...a.set, u: 5 }; b.set = { ...b.set, u: 9, cats: [{ id: 'x' }] };
+  a.exp = [{ id: '1', u: 1, amount: 10 }, { id: '2', u: 8, amount: 20, del: true }, { id: '3', u: 3, amount: 30 }];
+  b.exp = [{ id: '2', u: 4, amount: 25 }, { id: '1', u: 6, amount: 11 }, { id: '4', u: 2, amount: 40 }];
+  const x = L.merge(a, b), y = L.merge(b, a), by = (s, id) => s.exp.find(e => e.id === id);
+  assert.ok(L.same(x, y)); assert.equal(x.exp.length, 4); assert.equal(by(x, '1').amount, 11); assert.equal(by(x, '2').del, true); assert.equal(x.set.cats.length, 1);
+  assert.ok(L.same(L.merge(x, y), x)); assert.ok(!L.same(x, a)); assert.equal(L.lastStamp(x), 9);
+});
+test('sync: two changes at the same instant still agree', () => {
+  const a = L.empty(), b = L.empty(); a.inc = [{ id: '1', u: 5, amount: 1 }]; b.inc = [{ id: '1', u: 5, amount: 2 }];
+  assert.ok(L.same(L.merge(a, b), L.merge(b, a)));
+});
+test('sync: an undo or a restored backup wins over the synced copy', () => {
+  const old = L.empty(), now = L.empty(); old.exp = [{ id: '1', u: 1, amount: 10 }]; now.exp = [{ id: '1', u: 7, amount: 99 }, { id: '2', u: 7, amount: 5 }];
+  const all = L.merge(now, old), back = L.revert(all, old, L.lastStamp(all) + 1), out = L.merge(now, back);
+  assert.equal(out.exp.find(e => e.id === '1').amount, 10); assert.equal(out.exp.find(e => e.id === '2').del, true);
+});

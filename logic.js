@@ -153,6 +153,19 @@
     return out;
   }
 
-  const L = { iso, parse, days, addDays, addMonth, r2, sum, live, COLLS, empty, at, setFrom, cycle, cycleAt, billsFor, summary, today, pace, forecast, balance, months, leftover, planFor, savingsOf, goalPath, typeTrend, amount, revert };
+  // Two devices: for each record the newest change wins. Both sides end up with the same result.
+  const newer = (a, b) => (b.u || 0) !== (a.u || 0) ? (b.u || 0) > (a.u || 0) : JSON.stringify(b) > JSON.stringify(a);
+  function merge(a, b) {
+    const out = { v: 2, set: newer(a.set, b.set) ? b.set : a.set };
+    COLLS.forEach(k => {
+      const other = new Map(b[k].map(x => [x.id, x])), mine = new Set(a[k].map(x => x.id));
+      out[k] = [...a[k].map(x => { const o = other.get(x.id); return o && newer(x, o) ? o : x; }), ...b[k].filter(x => !mine.has(x.id))];
+    });
+    return out;
+  }
+  const same = (a, b) => JSON.stringify(a.set) === JSON.stringify(b.set) && COLLS.every(k => { const o = new Map(b[k].map(x => [x.id, JSON.stringify(x)])); return a[k].length === b[k].length && a[k].every(x => o.get(x.id) === JSON.stringify(x)); });
+  const lastStamp = S => COLLS.reduce((m, k) => S[k].reduce((n, x) => Math.max(n, x.u || 0), m), S.set.u || 0);
+
+  const L = { iso, parse, days, addDays, addMonth, r2, sum, live, COLLS, empty, at, setFrom, cycle, cycleAt, billsFor, summary, today, pace, forecast, balance, months, leftover, planFor, savingsOf, goalPath, typeTrend, amount, revert, merge, same, lastStamp };
   if (typeof module !== 'undefined') module.exports = L; else root.L = L;
 })(this);

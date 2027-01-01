@@ -1,6 +1,6 @@
 # Salaire
 
-A private monthly budget that runs entirely in the browser. Data is encrypted on the device and never sent anywhere.
+A private monthly budget that runs entirely in the browser. Data is encrypted on the device. If the optional sync is turned on, only the encrypted copy is sent to the sync server (`supabase.sql`).
 
 Tests: `node --test test.js`
 

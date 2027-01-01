@@ -1,5 +1,5 @@
 (function () {
-  const VAULT = 'salaire-vault', PIN = 'salaire-pin', LANG = 'salaire-lang', IDLE = 5 * 60000, TRIES = 10;
+  const VAULT = 'salaire-vault', PIN = 'salaire-pin', LANG = 'salaire-lang', LINK = 'salaire-sync', IDLE = 5 * 60000, TRIES = 10;
   const t = I.t, $ = s => document.querySelector(s);
   const esc = x => String(x).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
   const num = n => (n || 0).toLocaleString(I.code === 'fr' ? 'fr-FR' : 'en-US', { maximumFractionDigits: 2, minimumFractionDigits: n % 1 ? 2 : 0 });
@@ -14,6 +14,8 @@
   // S = decrypted data, key = data key. Both are only in memory and disappear on lock.
   let S = null, key = null, raw = null, vault = read(VAULT), mode = vault ? (read(PIN) ? 'lock' : 'password') : 'welcome';
   let tab = 'today', goalPick = '', typePick = '', showAll = false, shown = null, undo = null, timer, used = Date.now(), newKey = '', draft = null, job = Promise.resolve(), drawn = now(), plots = [];
+  // link = { code, dirty, ok }: dirty = something here the server has not got yet, ok = last successful sync.
+  let link = read(LINK), joining = '', rev = null, edits = 0, syncing = false, again = false, stale = false, syncErr = false;
   I.set(localStorage.getItem(LANG) || 'en');
 
   /* ---------- storage ---------- */
@@ -22,11 +24,59 @@
     job = job.then(async () => { const box = await C.sealJson(k, data); if (vault) { vault.data = box; localStorage.setItem(VAULT, JSON.stringify(vault)); } }).catch(() => toast(t('notSaved')));
     return job;
   }
-  function put(coll, rec) { const r = { ...rec, u: Date.now() }, i = S[coll].findIndex(x => x.id === r.id); if (i < 0) S[coll].push(r); else S[coll][i] = r; }
+  const stamp = old => Math.max(Date.now(), (old || 0) + 1); // a later change stays later even if the clocks differ
+  function put(coll, rec) { const i = S[coll].findIndex(x => x.id === rec.id), r = { ...rec, u: stamp(i < 0 ? 0 : S[coll][i].u) }; if (i < 0) S[coll].push(r); else S[coll][i] = r; }
   const change = (coll, id, o) => put(coll, { ...S[coll].find(x => x.id === id), ...o });
-  const setting = o => { S.set = { ...S.set, ...o, u: Date.now() }; };
-  function commit(msg, before) { persist(); draw(); if (msg) toast(msg, before); }
-  function lockApp() { if (!vault) return; S = key = raw = null; document.querySelectorAll('dialog').forEach(d => d.close('no')); undo = null; draft = null; $('#toast').className = ''; $('#toast').textContent = ''; mode = read(PIN) ? 'lock' : 'password'; draw(); }
+  const setting = o => { S.set = { ...S.set, ...o, u: stamp(S.set.u) }; };
+  function commit(msg, before) { persist(); touch(); draw(); if (msg) toast(msg, before); }
+  function lockApp() { if (!vault) return; S = key = raw = null; joining = ''; rev = null; stale = false; document.querySelectorAll('dialog').forEach(d => d.close('no')); undo = null; draft = null; $('#toast').className = ''; $('#toast').textContent = ''; mode = read(PIN) ? 'lock' : 'password'; draw(); }
+
+  /* ---------- sync ---------- */
+  function setLink(o) { link = o; if (o) localStorage.setItem(LINK, JSON.stringify(o)); else { localStorage.removeItem(LINK); rev = null; } }
+  function touch() { edits++; if (link) { setLink({ ...link, dirty: true }); syncNow(); } }
+  const typing = () => !!document.querySelector('dialog, .scan:disabled') || [...document.querySelectorAll('#app input, #app select')].some(e => (e === document.activeElement && e.tagName === 'INPUT') || (e.tagName === 'INPUT' && (e.type === 'checkbox' ? e.checked !== e.defaultChecked : e.value !== e.defaultValue)));
+  const refresh = () => { if (mode !== 'app') return; if (typing()) { stale = true; return; } const y = scrollY; draw(); scrollTo(0, y); };
+  function syncLine() {
+    const late = link.ok && Date.now() - link.ok > 3 * 864e5;
+    return late ? `<span class="bad">${t('syncLate', { n: Math.floor((Date.now() - link.ok) / 864e5) })}</span>` : syncErr ? t('syncWait') : syncing || link.dirty || !link.ok ? t('syncBusy') : t('syncOk', { h: new Date(link.ok).toLocaleTimeString(I.locale, { hour: '2-digit', minute: '2-digit', numberingSystem: 'latn' }) });
+  }
+  const syncLate = () => link && link.ok && Date.now() - link.ok > 3 * 864e5 ? `<p class="card">${syncLine()}</p>` : '';
+  const showSync = () => { const e = $('#syncline'); if (e && link) e.innerHTML = syncLine(); };
+  async function syncNow() {
+    if (!link || !key || !S || draft) return;
+    if (syncing) { again = true; return; }
+    syncing = true; showSync();
+    const k = key, code = link.code, here = () => key === k && link && link.code === code;
+    try {
+      for (let i = 0; i < 6; i++) {
+        let sent = false;
+        if (rev === null || !link.dirty || i) {
+          const r = await Sync.get(code, rev || 0); if (!here()) return;
+          if (!r) { setLink(null); toast(t('syncGone')); refresh(); return; }
+          if (r.blob) {
+            const v = JSON.parse(r.blob), theirs = await C.openJson(k, v.data); if (!here()) return;
+            const all = L.merge(S, theirs), news = !L.same(all, S), newPw = (v.wu || 0) > (vault.wu || 0);
+            if (newPw) { vault.pw = v.pw; vault.rec = v.rec; vault.wu = v.wu; }
+            if (news) { S = all; if (undo) { undo = null; $('#toast').className = ''; } }
+            if (news || newPw) { await persist(); if (!here()) return; }
+            if (!L.same(S, theirs) || (vault.wu || 0) > (v.wu || 0)) setLink({ ...link, dirty: true });
+            else if (link.dirty) setLink({ ...link, dirty: false });
+            if (news) refresh();
+          }
+          rev = r.rev;
+        }
+        if (link.dirty) {
+          const n = edits; await persist(); if (!here()) return;
+          const r = await Sync.put(code, rev, JSON.stringify(vault)); if (!here()) return;
+          if (!r.ok) continue; // the other device was faster: fetch, merge, try again
+          rev = r.rev; sent = n === edits;
+          if (sent) setLink({ ...link, dirty: false });
+        }
+        if (!link.dirty) { setLink({ ...link, ok: Date.now() }); syncErr = false; break; }
+      }
+    } catch (e) { syncErr = true; console.warn(e); }
+    finally { syncing = false; showSync(); if (again) { again = false; if (!syncErr) syncNow(); } }
+  }
 
   function toast(msg, before) {
     undo = before || null;
@@ -116,11 +166,12 @@
 
   /* ---------- screens ---------- */
   const G = {
-    welcome: () => `${navigator.standalone === false ? `<p class="card"><b>${t('ios')}</b></p>` : ''}<h2>${t('welcome')}</h2><p>${t('welcomeText')}</p><form class="card" data-form="create">${pw(t('password'), 'a', 'new-password')}${pw(t('password2'), 'b', 'new-password')}<p class="mute">${t('pwRule')}</p>${go('next')}</form>${btn('import', t('restore'), '', 'link')}`,
+    welcome: () => `${navigator.standalone === false ? `<p class="card"><b>${t('ios')}</b></p>` : ''}<h2>${t('welcome')}</h2><p>${t('welcomeText')}</p><form class="card" data-form="create">${pw(t('password'), 'a', 'new-password')}${pw(t('password2'), 'b', 'new-password')}<p class="mute">${t('pwRule')}</p>${go('next')}</form>${btn('mode', t('syncJoin'), 'join', 'link')}${btn('import', t('restore'), '', 'link')}`,
+    join: () => `<h2>${t('syncJoin')}</h2><p>${t('syncAsk')}</p>${vault ? `<p class="bad">${t('syncWarn')}</p>` : ''}<form class="card" data-form="join">${field(t('syncCode'), 'code', 'required autocomplete="off" autocapitalize="characters" spellcheck="false" dir="ltr" autofocus')}${go('next')}</form>${btn('mode', t('back'), vault ? (read(PIN) ? 'lock' : 'password') : 'welcome', 'link')}`,
     recovery: () => `<h2>${t('recTitle')}</h2><p>${t('recText')}</p><p class="card key">${newKey}</p><form data-form="recdone"><label class="check"><input type="checkbox" required>${t('recDone')}</label>${go('next')}</form>`,
     pin: () => `<h2>${t('pinTitle')}</h2><p>${t('pinText')}</p><form class="card" data-form="pin">${field(t('pin'), 'a', 'class="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" required autofocus')}${go()}</form>`,
     lock: () => `<h2>${t('locked')}</h2><form class="card" data-form="unlock">${field(t('pin'), 'a', 'class="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" required autofocus')}${go('unlock')}</form>${btn('mode', t('usePw'), 'password', 'link')}`,
-    password: () => `<h2>${t('locked')}</h2><form class="card" data-form="password">${pw(t('password'), 'a', 'current-password')}${go('unlock')}</form>${btn('mode', t('forgot'), 'recover', 'link')}${btn('import', t('restore'), '', 'link')}`,
+    password: () => `<h2>${t('locked')}</h2>${joining ? `<p class="ok">${t('syncPw')}</p>` : ''}<form class="card" data-form="password">${pw(t('password'), 'a', 'current-password')}${go('unlock')}</form>${btn('mode', t('forgot'), 'recover', 'link')}${btn('import', t('restore'), '', 'link')}`,
     recover: () => `<h2>${t('forgot')}</h2><p>${t('recAsk')}</p><form class="card" data-form="recover">${field(t('recKey'), 'r', 'required autocomplete="off" autocapitalize="characters" spellcheck="false" dir="ltr"')}${pw(t('newPw'), 'a', 'new-password')}${pw(t('password2'), 'b', 'new-password')}<p class="mute">${t('pwRule')}</p>${go()}</form>${btn('mode', t('back'), 'password', 'link')}`,
     setup: () => `<h2>${t('setup')}</h2><form class="card" data-form="setup">${money(t('salary'), 'salary', 'required autofocus')}${field(t('payday'), 'day', 'type="number" min="1" max="31" required')}${money(t('already'), 'already', '')}${go('start')}</form>`
   };
@@ -129,7 +180,7 @@
     today() {
       const d = L.today(S, now()), neg = d.canSpend < 0, f = L.forecast(S, now()), left = L.leftover(S, now()), accs = L.live(S.accounts);
       const hidden = new Set(S.set.cats.filter(c => c.hide).map(c => c.id)), uses = s => S.exp.filter(e => !e.del && e.sub === s).length;
-      return cols(`<section class="hero ${neg ? 'neg' : ''}"><p>${t(neg ? 'overToday' : 'canSpend')}</p><strong>${dh(Math.abs(d.canSpend))}</strong>
+      return cols(`${syncLate() || ''}<section class="hero ${neg ? 'neg' : ''}"><p>${t(neg ? 'overToday' : 'canSpend')}</p><strong>${dh(Math.abs(d.canSpend))}</strong>
         ${d.left < 0 ? `<p>${t('monthOver', { a: dh(-d.left) })}</p>` : (neg && d.tomorrow !== null ? `<p>${t('tomorrow', { a: dh(d.tomorrow) })}</p>` : '') + (f !== null && f < 0 ? `<p>▲ ${t('warn', { a: dh(-f) })}</p>` : '')}
         <div class="bar" aria-hidden="true"><i style="width:${d.pool > 0 ? Math.min(100, d.spent / d.pool * 100) : 100}%"></i></div><div class="facts"><div><span>${t('leftMonth')}</span><b>${dh(d.left)}</b></div><div><span>${t('spentToday')}</span><b>${dh(d.spentToday)}</b></div><div><span>${t('nextPay')}</span><b>${t('days', { n: d.daysLeft })}</b></div></div></section>
         ${d.left < 0 && L.balance(S) > 0 ? `<form class="card" data-form="cover"><p><b>${t('shortQ', { a: dh(-d.left) })}</b></p><div class="two">${accSelect('acc', false, (accs.slice().sort((a, b) => L.balance(S, b.id) - L.balance(S, a.id))[0] || {}).id)}${money(t('amount'), 'amount', `required value="${Math.min(-d.left, Math.max(...accs.map(a => L.balance(S, a.id))))}"`)}</div>${go('take')}</form>` : ''}${accs.length && L.planFor(S, d.month) === null ? `<form class="card" data-form="plan"><p><b>${t('askSave')}</b></p><div class="two">${money(t('amount'), 'amount', `required value="${L.planFor(S, L.addMonth(d.month, -1)) || ''}"`)}${accSelect('acc', false, S.set.plan && S.set.plan.acc)}</div>${go()}</form>` : ''}${heldCard(d)}${left ? `<form class="card" data-form="leftover" data-id="${left.month}"><p><b>${t('leftQ', { a: dh(left.left), m: my(left.month) })}</b></p>${accs.length ? accSelect() : ''}<div class="row">${accs.length ? `<button value="sav">${t('toSav')}</button>` : ''}<button value="month">${t('toMonth')}</button><button value="no">${t('ignore')}</button></div></form>` : ''}
@@ -185,6 +236,7 @@
       return cols(`<h2>${t('setup')}</h2><form class="card" data-form="salary">${money(t('salary'), 'salary', `required value="${L.at(S.set.salaries, nx).amount}"`)}${field(t('payday'), 'day', `type="number" min="1" max="31" required value="${L.at(S.set.paydays, nx).day}"`)}${when}<p class="mute">${t('pastSafe')}</p>${go()}</form>
         <h2>${t('look')}</h2><select data-theme-pick aria-label="${t('look')}">${['auto', 'light', 'dark'].map(k => `<option value="${k}" ${Theme.choice === k ? 'selected' : ''}>${t(k)}</option>`).join('')}</select>
         <h2>${t('language')}</h2>${langs()}
+        <h2>${t('sync')}</h2>${link ? `<p id="syncline" class="mute" role="status">${syncLine()}</p>${box(t('syncShow'), `<p class="card key" dir="ltr">${link.code.match(/.{4}/g).join('-')}</p><p class="mute">${t('syncHow')}</p>`)}${btn('syncstop', t('syncStop'), '', 'link')}` : `<p class="mute">${t('syncOff')}</p><div class="row">${btn('syncon', t('syncOn'))}${btn('join', t('syncJoin'))}</div>`}
         <h2>${t('backup')}</h2><p class="mute">${t('backupText')}</p><div class="row">${btn('export', t('backupGet'))}${btn('import', t('restore'))}</div><p class="mute">${t('restoreWarn')}</p>
         <h2>${t('security')}</h2><p class="mute">${t('autoLock')}</p>
         ${box(t('changePin'), `<form data-form="newpin">${pw(t('password'), 'old', 'current-password')}${field(t('pin'), 'a', 'class="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" required')}${go()}</form>`)}
@@ -213,10 +265,11 @@
     const name = x.name || x.title || x.source || x.reason || (arg === 'exp' ? (x.pre ? t('before') : catName(x.cat)) : arg === 'moves' ? t(x.amount > 0 ? 'put' : 'take') : '');
     return [name, x.date && day(x.date), x.amount && dh(x.amount), x.target && dh(x.target)].filter(Boolean).join(' · ');
   }
-  function ask(what, stop) {
+  const ask = (what, stop) => question(t(stop ? 'stopQ' : 'sureQ'), what, stop ? t('stopNote') : '', t(stop ? 'yesStop' : 'yesDel'));
+  function question(title, what, note, yes) {
     return new Promise(done => {
       const d = document.createElement('dialog');
-      d.innerHTML = `<form method="dialog"><h3>${t(stop ? 'stopQ' : 'sureQ')}</h3><p>${esc(what)}</p>${stop ? `<p class="mute">${t('stopNote')}</p>` : ''}<div class="row"><button value="no" autofocus>${t('no')}</button><button value="yes" class="danger">${t(stop ? 'yesStop' : 'yesDel')}</button></div></form>`;
+      d.innerHTML = `<form method="dialog"><h3>${title}</h3><p>${esc(what)}</p>${note ? `<p class="mute">${note}</p>` : ''}<div class="row"><button value="no" autofocus>${t('no')}</button><button value="yes" class="danger">${yes}</button></div></form>`;
       d.addEventListener('click', e => { if (e.target === d) d.close('no'); });
       d.addEventListener('close', () => { d.remove(); done(d.returnValue === 'yes'); });
       document.body.append(d); d.showModal();
@@ -249,7 +302,7 @@
     const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json';
     i.onchange = async () => {
       let v; try { v = JSON.parse(await i.files[0].text()); if (v.v !== 2 || ![v.pw, v.rec].every(x => x.s && x.i && x.c && x.n) || !v.data.c) throw 0; } catch (e) { return toast(t('badFile')); }
-      draft = v; S = key = null; mode = 'password'; draw(); // replaces this device only once the password opens it
+      draft = v; joining = ''; S = key = null; rev = null; mode = 'password'; draw(); // replaces this device only once the password opens it
     };
     i.click();
   }
@@ -281,9 +334,16 @@
   const goodPin = p => { if (!/^\d{6}$/.test(p) || /^(\d)\1+$/.test(p) || '01234567890'.includes(p) || '09876543210'.includes(p)) throw t('pinBad'); return p; };
   const savePin = async (bytes, p) => localStorage.setItem(PIN, JSON.stringify({ ...await C.lock(bytes, p, 'pin'), left: TRIES }));
   async function enter(bytes) {
-    const v = src(), k = await C.key(bytes), data = await C.openJson(k, v.data);
-    if (draft) { await job; vault = draft; draft = null; localStorage.setItem(VAULT, JSON.stringify(vault)); localStorage.removeItem(PIN); }
-    key = k; S = data; used = Date.now(); tab = 'today'; shown = null;
+    const v = src(), k = await C.key(bytes); let data = await C.openJson(k, v.data);
+    if (draft) { // same owner key: a backup goes back in time but wins over the synced copy, a join keeps both sides
+      await job; let old = null; try { old = vault && await C.openJson(k, vault.data); } catch (e) { /* another vault */ }
+      if (old) { const all = L.merge(old, data); data = joining ? all : L.revert(all, data, stamp(L.lastStamp(all))); }
+      if (joining) setLink({ code: joining, dirty: false, ok: 0 }); else if (link && !old) setLink(null); else if (link) setLink({ ...link, dirty: true });
+      joining = ''; rev = null;
+    }
+    const swap = !!draft;
+    if (swap) { vault = draft; draft = null; localStorage.removeItem(PIN); }
+    key = k; S = data; if (swap) await persist(); syncErr = false; setTimeout(syncNow); used = Date.now(); tab = 'today'; shown = null;
   }
 
   const F = {
@@ -296,6 +356,12 @@
       const a = f.$('already', true); S = s; if (a) put('exp', { id: uid(), date: c.start, to: now(), amount: a, cat: 'other', title: '', pre: true });
       vault = draft; draft = null; mode = 'app'; tab = 'today'; used = Date.now(); await persist();
     },
+    async join(f) {
+      const code = C.tidy(f.code); let r; if (code.length !== 24) throw t('syncBad');
+      try { r = await Sync.get(code, 0); } catch (e) { throw t('syncNet'); }
+      if (!r) throw t('syncBad');
+      draft = JSON.parse(r.blob); joining = code; mode = 'password';
+    },
     async unlock(f) {
       const p = read(PIN); if (!p) { mode = 'password'; return; }
       p.left--; localStorage.setItem(PIN, JSON.stringify(p)); // counted before checking, so a reload does not give tries back
@@ -304,9 +370,9 @@
       await enter(r); r.fill(0); p.left = TRIES; localStorage.setItem(PIN, JSON.stringify(p)); mode = 'app';
     },
     async password(f) { const r = await C.unlock(src().pw, f.a, 'pw'); if (!r) throw t('wrongPw'); await enter(r); raw = r; mode = 'pin'; },
-    async recover(f) { goodPw(f); const r = await C.unlock(src().rec, C.tidy(f.r), 'rec'); if (!r) throw t('wrongRec'); await enter(r); vault.pw = await C.lock(r, f.a, 'pw'); raw = r; await persist(); mode = 'pin'; },
+    async recover(f) { goodPw(f); const r = await C.unlock(src().rec, C.tidy(f.r), 'rec'); if (!r) throw t('wrongRec'); await enter(r); vault.pw = await C.lock(r, f.a, 'pw'); vault.wu = stamp(vault.wu); raw = r; await persist(); touch(); mode = 'pin'; },
     async newpin(f) { goodPin(f.a); const r = await C.unlock(vault.pw, f.old, 'pw'); if (!r) throw t('wrongPw'); await savePin(r, f.a); r.fill(0); return t('saved'); },
-    async newpw(f) { goodPw(f); const r = await C.unlock(vault.pw, f.old, 'pw'); if (!r) throw t('wrongPw'); vault.pw = await C.lock(r, f.a, 'pw'); r.fill(0); await persist(); return t('saved'); },
+    async newpw(f) { goodPw(f); const r = await C.unlock(vault.pw, f.old, 'pw'); if (!r) throw t('wrongPw'); vault.pw = await C.lock(r, f.a, 'pw'); vault.wu = stamp(vault.wu); r.fill(0); await persist(); touch(); return t('saved'); },
 
     exp(f, b) { const a = f.$('amount'), cat = b.value || 'other'; put('exp', { id: uid(), date: f.date, amount: a, cat, sub: b.dataset && b.dataset.sub || '', title: f.title.trim(), big: !!f.big }); return `−${dh(a)} · ${f.title.trim() || catName(cat)}`; },
     editexp(f, b, id) {
@@ -333,7 +399,7 @@
     cat(f, b, id) { const n = f.name.trim(); id = id || 'u' + uid(); setting({ cats: [...S.set.cats.filter(c => c.id !== id), { ...catRow(id), id, name: I.W['c_' + id] && n === t('c_' + id) ? '' : n }] }); return t('saved'); }
   };
   const mark = (bill, o) => { const id = bill + ':' + shown; put('billm', { paid: false, skip: false, amount: null, ...S.billm.find(x => x.id === id && !x.del), ...o, id, bill, month: shown, del: false }); };
-  const SECRET = ['create', 'recdone', 'pin', 'setup', 'unlock', 'password', 'recover'];
+  const SECRET = ['create', 'recdone', 'pin', 'setup', 'unlock', 'password', 'recover', 'join'];
 
   document.addEventListener('submit', async e => {
     if (e.target.method === 'dialog') return;
@@ -357,12 +423,26 @@
       ask(whatGoes(act, arg, id), act === 'stop').then(yes => { if (yes && S && b.isConnected) { b.dataset.sure = 1; b.click(); } });
       return;
     }
-    if (act === 'mode') { mode = id; draw(); }
+    if (act === 'mode') { if (id !== 'password' && id !== 'recover') { draft = null; joining = ''; } mode = id; draw(); }
     if (act === 'import') restore();
     if (act === 'theme') { Theme.set(Theme.now === 'dark' ? 'light' : 'dark'); b.outerHTML = round('theme', t(Theme.now === 'dark' ? 'light' : 'dark'), Theme.now === 'dark' ? 'sun' : 'moon'); const s = $('[data-theme-pick]'); if (s) s.value = Theme.choice; }
     if (act === 'lock') job.then(lockApp);
     if (!S) return;
     if (act === 'tab') { tab = id; shown = null; showAll = false; draw(); scrollTo(0, 0); }
+    if (act === 'syncon') {
+      const code = C.tidy(C.newCode()), k = key; b.disabled = true;
+      job.then(() => Sync.put(code, 0, JSON.stringify(vault))).then(r => {
+        if (key !== k) return r.ok && Sync.drop(code);
+        if (!r.ok) { b.disabled = false; return toast(t('syncTaken')); }
+        rev = null; syncErr = false; setLink({ code, dirty: true, ok: Date.now() }); if (tab === 'settings') { draw(); $('#syncline').nextElementSibling.open = true; } syncNow();
+      }).catch(() => { b.disabled = false; toast(t('syncNet')); });
+    }
+    if (act === 'join') job.then(() => { lockApp(); mode = 'join'; draw(); });
+    if (act === 'syncstop') question(t('syncStopQ'), t('syncStopText'), '', t('syncStopYes')).then(async yes => {
+      if (!yes || !link) return; const code = link.code;
+      try { await Sync.drop(code); } catch (e) { return toast(t('syncNet')); }
+      if (link && link.code === code) setLink(null); refresh();
+    });
     if (act === 'editexp') editExpense(id);
     if (act === 'scan') scan();
     if (act === 'showall') { showAll = true; const y = scrollY; draw(); scrollTo(0, y); }
@@ -376,7 +456,7 @@
     if (act === 'another') { const x = L.billsFor(S, shown).find(y => y.bill.id === id), n = 2 + S.bills.filter(y => !y.del && y.of === id && y.since === shown).length; put('bills', { id: uid(), of: id, name: `${x.bill.name} ${n}`, varies: false, since: shown, until: shown, amounts: [{ from: shown, amount: x.amount || L.at(x.bill.amounts, shown).amount }] }); commit(t('saved'), before); }
     if (act === 'stop') { const x = S.bills.find(y => y.id === id); change('bills', id, x.since === shown ? { del: true } : { until: L.addMonth(shown, -1) }); commit(t('removed'), before); }
     if (act === 'hide') { setting({ cats: [...S.set.cats.filter(c => c.id !== id), { id, name: '', ...catRow(id), hide: !catRow(id).hide }] }); commit(); }
-    if (act === 'undo' && undo) { S = L.revert(S, undo, Date.now()); commit(t('undone')); }
+    if (act === 'undo' && undo) { S = L.revert(S, undo, stamp(L.lastStamp(S))); commit(t('undone')); }
     if (act === 'export') job.then(() => file(`salaire-${now()}.json`, JSON.stringify(vault), 'application/json'));
     if (act === 'csv') {
       const q = x => '"' + String(x).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""') + '"', s = L.summary(S, shown), n = x => String(x).replace('.', ',');
@@ -409,13 +489,15 @@
 
   /* ---------- auto lock, new day, other tabs ---------- */
   ['pointerdown', 'keydown'].forEach(n => document.addEventListener(n, () => { if (Date.now() - used < IDLE) used = Date.now(); }, true));
-  const watch = () => { if (key && vault && !draft && Date.now() - used >= IDLE) return job.then(lockApp); if (mode === 'app' && drawn !== now()) draw(); };
+  const watch = () => { if (key && vault && !draft && Date.now() - used >= IDLE) return job.then(lockApp); if (stale && !typing()) { stale = false; refresh(); } if (mode === 'app' && drawn !== now()) draw(); if (!document.hidden) syncNow(); };
+  addEventListener('online', syncNow);
   setInterval(watch, 10000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) watch(); });
   addEventListener('storage', async e => {
+    if (e.key === LINK) { link = read(LINK); rev = null; return; }
     if (e.key !== VAULT || !e.newValue) return;
     vault = JSON.parse(e.newValue);
-    if (key) try { S = await C.openJson(key, vault.data); if (mode === 'app') draw(); } catch (x) { lockApp(); }
+    if (key) try { const theirs = await C.openJson(key, vault.data); if (!S) return; S = L.merge(theirs, S); refresh(); } catch (x) { lockApp(); }
   });
 
   draw();
