@@ -26,7 +26,7 @@
   const change = (coll, id, o) => put(coll, { ...S[coll].find(x => x.id === id), ...o });
   const setting = o => { S.set = { ...S.set, ...o, u: Date.now() }; };
   function commit(msg, before) { persist(); draw(); if (msg) toast(msg, before); }
-  function lockApp() { if (!vault) return; S = key = raw = null; undo = null; draft = null; $('#toast').className = ''; $('#toast').textContent = ''; mode = read(PIN) ? 'lock' : 'password'; draw(); }
+  function lockApp() { if (!vault) return; S = key = raw = null; document.querySelectorAll('dialog').forEach(d => d.close('no')); undo = null; draft = null; $('#toast').className = ''; $('#toast').textContent = ''; mode = read(PIN) ? 'lock' : 'password'; draw(); }
 
   function toast(msg, before) {
     undo = before || null;
@@ -193,6 +193,23 @@
   }
   function paint() { document.querySelectorAll('[data-plot]').forEach(el => { const [kind, data] = plots[el.dataset.plot]; el.innerHTML = ''; el.innerHTML = Charts[kind](Math.max(240, el.clientWidth), data); }); }
 
+  /* ---------- "are you sure?" ---------- */
+  function whatGoes(act, arg, id) {
+    if (act === 'planoff') return `${t('monthly')} · ${dh(L.today(S, now()).reserve)}`;
+    const x = S[act === 'stop' ? 'bills' : arg].find(y => y.id === id); if (!x) return '';
+    const name = x.name || x.title || x.source || x.reason || (arg === 'exp' ? (x.pre ? t('before') : catName(x.cat)) : arg === 'moves' ? t(x.amount > 0 ? 'put' : 'take') : '');
+    return [name, x.date && day(x.date), x.amount && dh(x.amount), x.target && dh(x.target)].filter(Boolean).join(' · ');
+  }
+  function ask(what, stop) {
+    return new Promise(done => {
+      const d = document.createElement('dialog');
+      d.innerHTML = `<form method="dialog"><h3>${t(stop ? 'stopQ' : 'sureQ')}</h3><p>${esc(what)}</p>${stop ? `<p class="mute">${t('stopNote')}</p>` : ''}<div class="row"><button value="no" autofocus>${t('no')}</button><button value="yes" class="danger">${t(stop ? 'yesStop' : 'yesDel')}</button></div></form>`;
+      d.addEventListener('click', e => { if (e.target === d) d.close('no'); });
+      d.addEventListener('close', () => { d.remove(); done(d.returnValue === 'yes'); });
+      document.body.append(d); d.showModal();
+    });
+  }
+
   /* ---------- actions ---------- */
   function file(name, text, type) {
     if (navigator.standalone && navigator.canShare) {
@@ -288,6 +305,7 @@
   const SECRET = ['create', 'recdone', 'pin', 'setup', 'unlock', 'password', 'recover'];
 
   document.addEventListener('submit', async e => {
+    if (e.target.method === 'dialog') return;
     e.preventDefault();
     const el = e.target, name = el.dataset.form, f = Object.fromEntries(new FormData(el)), b = e.submitter || {}, main = el.querySelector('.main');
     if (el.dataset.busy) return; el.dataset.busy = 1;
@@ -303,6 +321,11 @@
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-act]'); if (!b) return;
     const [act, arg] = b.dataset.act.split(':'), id = b.dataset.id, before = S && structuredClone(S);
+    if (S && ['del', 'planoff', 'stop'].includes(act) && !b.dataset.sure) {
+      if (act === 'del' && arg === 'accounts' && L.balance(S, id)) return toast(t('accHas'));
+      ask(whatGoes(act, arg, id), act === 'stop').then(yes => { if (yes && S && b.isConnected) { b.dataset.sure = 1; b.click(); } });
+      return;
+    }
     if (act === 'mode') { mode = id; draw(); }
     if (act === 'import') restore();
     if (act === 'theme') { Theme.set(Theme.now === 'dark' ? 'light' : 'dark'); b.outerHTML = round('theme', t(Theme.now === 'dark' ? 'light' : 'dark'), Theme.now === 'dark' ? 'sun' : 'moon'); const s = $('[data-theme-pick]'); if (s) s.value = Theme.choice; }
