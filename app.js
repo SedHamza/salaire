@@ -39,6 +39,7 @@
   const money = (label, name = 'amount', attr = 'required') => field(label, name, `inputmode="decimal" autocomplete="off" ${attr}`);
   const check = (label, name, on) => `<label class="check"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}>${label}</label>`;
   const btn = (act, text, id = '', cls = '') => `<button type="button" class="${cls}" data-act="${act}" data-id="${esc(id)}">${text}</button>`;
+  const mini = (act, label, ic, id) => `<button type="button" class="mini" data-act="${act}" data-id="${esc(id)}" aria-label="${label}" title="${label}">${icon(ic)}</button>`;
   const round = (act, label, ic, id = '') => `<button type="button" class="round" data-act="${act}" data-id="${id}" aria-label="${label}" title="${label}">${icon(ic)}</button>`;
   const go = (k = 'save') => `<button class="main">${t(k)}</button>`;
   const chip = k => `<div class="chip">${icon(k)}</div>`;
@@ -56,7 +57,8 @@
   const catName = id => catRow(id).name || (I.W['c_' + id] ? t('c_' + id) : id);
   const allCats = () => [...CATS, ...S.set.cats.map(c => c.id).filter(id => !CATS.includes(id))];
   const byDate = l => l.map((e, i) => [e, i]).sort((a, b) => b[0].date.localeCompare(a[0].date) || b[1] - a[1]).map(x => x[0]);
-  const expItem = e => item(esc(e.pre ? t('before') : e.title || catName(e.cat)), [day(e.date), e.title ? esc(catName(e.cat)) : '', e.sub ? t('t_' + e.sub) : '', e.big ? t('bigTag') : ''].filter(Boolean).join(' · '), dh(e.amount), del('exp', e.id), catIcon(e.cat));
+  const expItem = e => item(esc(e.pre ? t('before') : e.title || catName(e.cat)), [day(e.date), e.title ? esc(catName(e.cat)) : '', e.sub ? t('t_' + e.sub) : '', e.big ? t('bigTag') : ''].filter(Boolean).join(' · '), dh(e.amount), `<span class="minis">${mini('editexp', t('edit'), 'edit', e.id)}${mini('del:exp', t('remove'), 'trash', e.id)}</span>`, catIcon(e.cat));
+  const firstDay = () => L.cycle(S, S.set.salaries[0].from).start;
   const cur = () => L.cycleAt(S, now()).month;
   const pick = (ms, val) => `<label>${t('month')}<select data-month>${ms.slice().reverse().map(m => `<option value="${m}" ${m === val ? 'selected' : ''}>${my(m)}</option>`).join('')}</select></label>`;
   const accSelect = (name = 'acc', all, val) => `<label>${t('account')}<select name="${name}">${all ? `<option value="">${t('allAcc')}</option>` : ''}${L.live(S.accounts).map(a => `<option value="${esc(a.id)}" ${a.id === val ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`;
@@ -132,11 +134,11 @@
         <div class="bar" aria-hidden="true"><i style="width:${d.pool > 0 ? Math.min(100, d.spent / d.pool * 100) : 100}%"></i></div><div class="facts"><div><span>${t('leftMonth')}</span><b>${dh(d.left)}</b></div><div><span>${t('spentToday')}</span><b>${dh(d.spentToday)}</b></div><div><span>${t('nextPay')}</span><b>${t('days', { n: d.daysLeft })}</b></div></div></section>
         ${d.left < 0 && L.balance(S) > 0 ? `<form class="card" data-form="cover"><p><b>${t('shortQ', { a: dh(-d.left) })}</b></p><div class="two">${accSelect('acc', false, (accs.slice().sort((a, b) => L.balance(S, b.id) - L.balance(S, a.id))[0] || {}).id)}${money(t('amount'), 'amount', `required value="${Math.min(-d.left, Math.max(...accs.map(a => L.balance(S, a.id))))}"`)}</div>${go('take')}</form>` : ''}${accs.length && L.planFor(S, d.month) === null ? `<form class="card" data-form="plan"><p><b>${t('askSave')}</b></p><div class="two">${money(t('amount'), 'amount', `required value="${L.planFor(S, L.addMonth(d.month, -1)) || ''}"`)}${accSelect('acc', false, S.set.plan && S.set.plan.acc)}</div>${go()}</form>` : ''}${heldCard(d)}${left ? `<form class="card" data-form="leftover" data-id="${left.month}"><p><b>${t('leftQ', { a: dh(left.left), m: my(left.month) })}</b></p>${accs.length ? accSelect() : ''}<div class="row">${accs.length ? `<button value="sav">${t('toSav')}</button>` : ''}<button value="month">${t('toMonth')}</button><button value="no">${t('ignore')}</button></div></form>` : ''}
         <h2>${t('addExp')}</h2><form class="card" data-form="exp" id="expform"><button type="button" class="scan" data-act="scan">${icon('camera')}<span>${t('scan')}</span></button><div id="scanmsg" role="status"></div>${money(t('amount'), 'amount', 'required class="big"')}
-        <div class="two">${field(t('title'), 'title', `maxlength="60" list="places" autocomplete="off"`)}${field(t('date'), 'date', `type="date" required value="${now()}" max="${now()}"`)}</div>
+        <div class="two">${field(t('title'), 'title', `maxlength="60" list="places" autocomplete="off"`)}${field(t('date'), 'date', `type="date" required value="${now()}" min="${firstDay()}" max="${now()}"`)}</div>
         <datalist id="places">${[...new Set(L.live(S.exp).map(e => e.title).filter(Boolean))].slice(-60).map(x => `<option value="${esc(x)}">`).join('')}</datalist>
         ${check(t('big'), 'big')}<div id="cats"><p class="mute">${t('tapCat')}</p><div class="cats">${allCats().filter(c => !hidden.has(c)).map(c => c === 'transport' ? btn('subs', icon(c) + `<span>${esc(catName(c))}</span>`, c) : `<button value="${esc(c)}">${icon(catIcon(c))}<span>${esc(catName(c))}</span></button>`).join('')}</div></div>
         <div id="subs" hidden><p class="mute">${t('whichT')}</p><div class="cats">${SUBS.map((s, i) => [s, uses(s), i]).sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || b[1] - a[1] || a[2] - b[2]).map(([s]) => `<button value="transport" data-sub="${s}">${t('t_' + s)}</button>`).join('')}</div>${btn('subs', t('back'), '', 'link')}</div></form>
-        ${box(t('addInc'), `<form data-form="inc">${money(t('amount'))}<div class="two">${field(t('source'), 'source', 'required maxlength="60"')}${field(t('date'), 'date', `type="date" required value="${now()}" max="${now()}"`)}</div>${go('add')}</form>`)}`, paceCard(d.month));
+        ${box(t('addInc'), `<form data-form="inc">${money(t('amount'))}<div class="two">${field(t('source'), 'source', 'required maxlength="60"')}${field(t('date'), 'date', `type="date" required value="${now()}" min="${firstDay()}" max="${now()}"`)}</div>${go('add')}</form>`)}`, paceCard(d.month));
     },
     expenses() {
       const ms = L.months(S, now(), 120); if (!ms.includes(shown)) shown = cur();
@@ -221,6 +223,19 @@
     });
   }
 
+  function editExpense(id) {
+    const e = S.exp.find(x => x.id === id), d = document.createElement('dialog'); if (!e) return;
+    const opt = (v, text, on) => `<option value="${esc(v)}" ${on ? 'selected' : ''}>${esc(text)}</option>`;
+    const cats = allCats().filter(c => c === e.cat || !catRow(c).hide);
+    d.innerHTML = `<form data-form="editexp" data-id="${esc(id)}"><h3>${t('editExp')}</h3>${money(t('amount'), 'amount', `required class="big" value="${e.amount}"`)}${e.pre ? '' : `<div class="two">${field(t('title'), 'title', `maxlength="60" autocomplete="off" value="${esc(e.title)}"`)}${field(t('date'), 'date', `type="date" required value="${e.date}" min="${firstDay()}" max="${now()}"`)}</div>
+      <div class="two"><label>${t('category')}<select name="cat">${cats.map(c => opt(c, catName(c), c === e.cat)).join('')}</select></label><label id="editsub" ${e.cat === 'transport' ? '' : 'hidden'}>${t('whichT')}<select name="sub">${SUBS.map(s => opt(s, t('t_' + s), s === (e.sub || 'other'))).join('')}</select></label></div>${check(t('big'), 'big', e.big)}`}
+      <p class="bad" role="alert"></p><div class="row"><button type="button" data-close>${t('cancel')}</button><button class="yes">${t('save')}</button></div></form>`;
+    d.addEventListener('click', x => { if (x.target === d || x.target.closest('[data-close]')) d.close(); });
+    d.addEventListener('change', x => { if (x.target.name === 'cat') d.querySelector('#editsub').hidden = x.target.value !== 'transport'; });
+    d.addEventListener('close', () => d.remove());
+    document.body.append(d); d.showModal();
+  }
+
   /* ---------- actions ---------- */
   function file(name, text, type) {
     if (navigator.standalone && navigator.canShare) {
@@ -294,6 +309,11 @@
     async newpw(f) { goodPw(f); const r = await C.unlock(vault.pw, f.old, 'pw'); if (!r) throw t('wrongPw'); vault.pw = await C.lock(r, f.a, 'pw'); r.fill(0); await persist(); return t('saved'); },
 
     exp(f, b) { const a = f.$('amount'), cat = b.value || 'other'; put('exp', { id: uid(), date: f.date, amount: a, cat, sub: b.dataset && b.dataset.sub || '', title: f.title.trim(), big: !!f.big }); return `−${dh(a)} · ${f.title.trim() || catName(cat)}`; },
+    editexp(f, b, id) {
+      const e = S.exp.find(x => x.id === id), amount = f.$('amount');
+      put('exp', e.pre ? { ...e, amount } : { ...e, amount, title: f.title.trim(), date: f.date, cat: f.cat, sub: f.cat === 'transport' ? f.sub : '', big: !!f.big });
+      document.querySelectorAll('dialog').forEach(d => d.close()); return t('saved');
+    },
     inc(f) { const a = f.$('amount'); put('inc', { id: uid(), date: f.date, amount: a, source: f.source.trim() }); return `+${dh(a)}`; },
     leftover(f, b, m) {
       const left = L.leftover(S, now()).left, label = t('leftFrom', { m: my(m) });
@@ -325,7 +345,7 @@
     f.$ = (n, opt) => { if (opt && !f[n].trim()) return 0; const a = L.amount(f[n]); if (a === null) throw t('badAmount'); return a; };
     const before = S && !slow ? structuredClone(S) : null;
     try { const msg = await F[name](f, b, el.dataset.id); if (slow) { draw(); if (msg) toast(msg); } else commit(msg, before); }
-    catch (x) { if (typeof x !== 'string') { console.error(x); x = t('notSaved'); } toast(x); if (main) { main.disabled = false; main.textContent = label; } const p = el.querySelector('.pin'); if (p) { p.value = ''; p.focus(); } }
+    catch (x) { if (typeof x !== 'string') { console.error(x); x = t('notSaved'); } const err = el.closest('dialog') && el.querySelector('[role=alert]'); if (err) err.textContent = x; else toast(x); if (main) { main.disabled = false; main.textContent = label; } const p = el.querySelector('.pin'); if (p) { p.value = ''; p.focus(); } }
     delete el.dataset.busy;
   });
 
@@ -343,6 +363,7 @@
     if (act === 'lock') job.then(lockApp);
     if (!S) return;
     if (act === 'tab') { tab = id; shown = null; showAll = false; draw(); scrollTo(0, 0); }
+    if (act === 'editexp') editExpense(id);
     if (act === 'scan') scan();
     if (act === 'showall') { showAll = true; const y = scrollY; draw(); scrollTo(0, y); }
     if (act === 'useamount') $('#expform').elements.amount.value = id;
