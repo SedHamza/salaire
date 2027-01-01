@@ -1,0 +1,139 @@
+// All money maths. No interface, no storage. Tested by: node --test test.js
+(function (root) {
+  const pad = n => String(n).padStart(2, '0');
+  const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+  const days = (a, b) => { const [x, y] = [a, b].map(s => { const [Y, M, D] = s.split('-').map(Number); return Date.UTC(Y, M - 1, D); }); return Math.round((y - x) / 864e5); };
+  const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
+  const addMonth = (m, n) => { const [y, k] = m.split('-').map(Number); return iso(new Date(y, k - 1 + n, 1)).slice(0, 7); };
+  const r2 = n => Math.round(n * 100) / 100 || 0;
+  const sum = (l, f) => r2(l.reduce((t, x) => t + f(x), 0));
+  const live = l => l.filter(x => !x.del);
+  const COLLS = ['exp', 'inc', 'bills', 'billm', 'accounts', 'moves', 'goals'];
+
+  const empty = () => ({ v: 2, set: { u: 0, salaries: [], paydays: [], cats: [], rolled: {} }, exp: [], inc: [], bills: [], billm: [], accounts: [], moves: [], goals: [] });
+
+  // Value in force for a month: the past keeps the value it had.
+  const at = (list, month) => list.filter(x => x.from <= month).pop() || list[0];
+  function setFrom(list, month, val) {
+    return [...list.filter(x => x.from < month), { from: month, ...val }, ...list.filter(x => x.from > month)];
+  }
+
+  // Month "2027-01" paid on the 28th starts on 28 December. Short months use their last day.
+  function startOf(S, month) {
+    const day = at(S.set.paydays, month).day, m = day > 15 ? addMonth(month, -1) : month;
+    const [y, k] = m.split('-').map(Number);
+    return m + '-' + pad(Math.min(day, new Date(y, k, 0).getDate()));
+  }
+  function cycle(S, month) {
+    const start = startOf(S, month), next = startOf(S, addMonth(month, 1));
+    return { month, start, next, length: days(start, next) };
+  }
+  function cycleAt(S, date) {
+    for (let i = 2; i > -3; i--) { const c = cycle(S, addMonth(date.slice(0, 7), i)); if (c.start <= date) return c; }
+  }
+
+  const entry = (S, b, month) => live(S.billm).find(x => x.id === b.id + ':' + month);
+  function billsFor(S, month) {
+    return live(S.bills).filter(b => b.since <= month && (!b.until || month <= b.until)).map(b => {
+      const e = entry(S, b, month) || {};
+      let amount = at(b.amounts, month).amount;
+      if (b.varies) {
+        const past = live(S.billm).filter(x => x.bill === b.id && x.month < month && x.amount != null && !x.skip).sort((a, c) => a.month < c.month ? 1 : -1).slice(0, 3);
+        if (past.length) amount = r2(past.reduce((t, x) => t + x.amount, 0) / past.length);
+      }
+      const known = e.amount != null;
+      return { bill: b, amount: e.skip ? 0 : known ? e.amount : amount, estimate: !!b.varies && !known, paid: !!e.paid, skip: !!e.skip };
+    });
+  }
+
+  // Saving chosen for a month: that month's own amount, else the usual one, else null (not decided).
+  function planFor(S, month) {
+    const p = S.set.plan; if (!p) return null;
+    return p.only && month in p.only ? p.only[month] : p.amount || null;
+  }
+  // `date` = today. The monthly saving is held back only while the month is running;
+  // afterwards, money that was never moved is simply left over.
+  function summary(S, month, date) {
+    const c = cycle(S, month), inside = x => x.date >= c.start && x.date < c.next;
+    const exp = live(S.exp).filter(inside), inc = live(S.inc).filter(inside), moves = live(S.moves).filter(inside);
+    const salary = at(S.set.salaries, month).amount, bills = billsFor(S, month);
+    const extra = sum(inc, x => x.amount), billTotal = sum(bills, x => x.amount), spent = sum(exp, x => x.amount);
+    const saved = sum(moves, x => x.amount), fromBudget = sum(moves.filter(x => x.budget), x => x.amount);
+    const planned = date && date < c.next ? planFor(S, month) || 0 : 0;
+    const reserve = r2(Math.max(0, planned - sum(moves.filter(x => x.budget && x.amount > 0), x => x.amount)));
+    const pool = r2(salary + extra - billTotal - fromBudget - reserve);
+    const by = f => exp.reduce((o, e) => { const k = f(e); if (k) o[k] = r2((o[k] || 0) + e.amount); return o; }, {});
+    return { ...c, exp, inc, moves, bills, salary, extra, billTotal, spent, saved, fromBudget, planned, reserve, pool, left: r2(pool - spent), cats: by(e => e.cat), subs: by(e => e.cat === 'transport' && (e.sub || 'other')), shops: by(e => e.title && !e.to && e.title.trim()) };
+  }
+
+  // A big purchase is spread from its day to the end of the month.
+  const spreadEnd = (e, c) => e.to || (e.big ? addDays(c.next, -1) : e.date);
+
+  function today(S, date) {
+    const s = summary(S, cycleAt(S, date).month, date), daysLeft = days(date, s.next);
+    const spentToday = sum(s.exp.filter(e => e.date === date && !e.big), e => e.amount);
+    const allowance = (s.left + spentToday) / daysLeft;
+    return { ...s, date, daysLeft, spentToday, allowance: r2(allowance), canSpend: r2(allowance - spentToday), tomorrow: daysLeft > 1 ? r2(s.left / (daysLeft - 1)) : null };
+  }
+
+  // Spent line against the plan line, day by day.
+  function pace(S, month, date) {
+    const s = summary(S, month, date), last = date < s.next ? date : addDays(s.next, -1), rows = [];
+    let total = 0;
+    for (let i = 0; i < s.length; i++) {
+      const d = addDays(s.start, i);
+      if (d <= last) s.exp.forEach(e => { const end = spreadEnd(e, s); if (e.date <= d && d <= end) total += e.amount / (days(e.date, end) + 1); });
+      rows.push({ date: d, plan: r2(s.pool * (i + 1) / s.length), spent: d <= last ? r2(total) : null, big: s.exp.filter(e => e.big && e.date === d) });
+    }
+    const now = rows.filter(r => r.spent !== null).pop();
+    return { rows, pool: s.pool, over: now ? r2(now.spent - now.plan) : 0 };
+  }
+
+  // Everyday spending continues at the same pace; big purchases do not repeat.
+  function forecast(S, date) {
+    const s = summary(S, cycleAt(S, date).month, date), past = days(s.start, date) + 1;
+    if (past < 4) return null;
+    const big = sum(s.exp.filter(e => e.big), e => e.amount);
+    return r2(s.pool - big - (s.spent - big) / past * s.length);
+  }
+
+  const balance = (S, acc, before) => r2(live(S.accounts).filter(a => !acc || a.id === acc).reduce((t, a) => t + a.open + live(S.moves).filter(m => m.acc === a.id && (!before || m.date < before)).reduce((x, m) => x + m.amount, 0), 0));
+  // Savings statement of one month: in, out, and whether it ends up + or -.
+  function savingsOf(S, month) {
+    const c = cycle(S, month), moves = live(S.moves).filter(m => m.date >= c.start && m.date < c.next);
+    return { month, moves, put: sum(moves.filter(m => m.amount > 0), m => m.amount), out: sum(moves.filter(m => m.amount < 0), m => m.amount), net: sum(moves, m => m.amount), end: balance(S, '', c.next) };
+  }
+  function months(S, date, max) {
+    const out = [], first = S.set.salaries[0].from;
+    for (let m = cycleAt(S, date).month; m >= first && out.length < max; m = addMonth(m, -1)) out.unshift(m);
+    return out;
+  }
+  function leftover(S, date) {
+    const m = addMonth(cycleAt(S, date).month, -1);
+    if (m < S.set.salaries[0].from || S.set.rolled[m]) return null;
+    const left = summary(S, m).left;
+    return left > 0 ? { month: m, left } : null;
+  }
+
+  // "1 250,50" -> 1250.5; anything else -> null. Arabic digits accepted.
+  function amount(t, zero) {
+    const x = String(t).replace(/[٠-٩]/g, c => c.charCodeAt(0) - 1632).replace(/[\s\u00a0\u202f]/g, '').replace(/[,٫]/, '.');
+    if (!/^\d+(\.\d{1,2})?$/.test(x)) return null;
+    const n = Number(x);
+    return (n > 0 || zero) && n < 1e9 ? n : null;
+  }
+
+  // Go back to an older copy record by record, restamped so that a later sync keeps the undo.
+  function revert(now, old, stamp) {
+    const out = { v: 2, set: { ...old.set, u: stamp } };
+    COLLS.forEach(k => {
+      const before = new Map(old[k].map(x => [x.id, x]));
+      out[k] = now[k].map(x => { const o = before.get(x.id); return !o ? { ...x, del: true, u: stamp } : o.u === x.u && !o.del === !x.del ? x : { ...o, u: stamp }; });
+    });
+    return out;
+  }
+
+  const L = { iso, parse, days, addDays, addMonth, r2, sum, live, COLLS, empty, at, setFrom, cycle, cycleAt, billsFor, summary, today, pace, forecast, balance, months, leftover, planFor, savingsOf, amount, revert };
+  if (typeof module !== 'undefined') module.exports = L; else root.L = L;
+})(this);
