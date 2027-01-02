@@ -90,6 +90,22 @@
     return { rows, pool: s.pool, over: now ? r2(now.spent - now.plan) : 0 };
   }
 
+  // Everyday spending of each day (big purchases apart), its 7-day average, and whether it goes up or down.
+  // Days before the app was used are unknown (null), not zero. Today is not finished, so it is not compared.
+  function daily(S, month, date) {
+    const s = summary(S, month), pre = s.exp.find(e => e.pre), from = pre && pre.to > s.start ? pre.to : s.start, usual = s.exp.filter(e => !e.pre && !e.big), rows = [];
+    for (let i = 0; i < s.length; i++) {
+      const d = addDays(s.start, i), list = usual.filter(e => e.date === d);
+      rows.push({ date: d, v: list.length ? sum(list, e => e.amount) : d < from || d > date ? null : 0, n: list.length, avg: null });
+    }
+    const full = rows.filter(r => r.v !== null && r.date < date), mean = l => r2(sum(l, r => r.v) / l.length);
+    full.forEach((r, i) => { if (i > 1) r.avg = mean(full.slice(Math.max(0, i - 6), i + 1)); });
+    const k = Math.min(7, Math.floor(full.length / 2)), known = rows.filter(r => r.v !== null);
+    let trend = null;
+    if (k >= 3) { const now = mean(full.slice(-k)), before = mean(full.slice(-2 * k, -k)), diff = r2(now - before); trend = { k, now, before, diff, dir: Math.abs(diff) < Math.max(before * .1, 1) ? 0 : Math.sign(diff) }; }
+    return { rows, trend, avg: full.length ? mean(full) : null, top: known.reduce((a, r) => r.v > (a ? a.v : 0) ? r : a, null), none: full.filter(r => !r.v).length, big: sum(s.exp.filter(e => e.big), e => e.amount), any: known.some(r => r.v > 0) };
+  }
+
   // Everyday spending continues at the same pace; big purchases do not repeat.
   function forecast(S, date) {
     const s = summary(S, cycleAt(S, date).month, date), past = days(s.start, date) + 1;
@@ -166,6 +182,6 @@
   const same = (a, b) => JSON.stringify(a.set) === JSON.stringify(b.set) && COLLS.every(k => { const o = new Map(b[k].map(x => [x.id, JSON.stringify(x)])); return a[k].length === b[k].length && a[k].every(x => o.get(x.id) === JSON.stringify(x)); });
   const lastStamp = S => COLLS.reduce((m, k) => S[k].reduce((n, x) => Math.max(n, x.u || 0), m), S.set.u || 0);
 
-  const L = { iso, parse, days, addDays, addMonth, r2, sum, live, COLLS, empty, at, setFrom, cycle, cycleAt, billsFor, summary, today, pace, forecast, balance, months, leftover, planFor, savingsOf, goalPath, typeTrend, amount, revert, merge, same, lastStamp };
+  const L = { iso, parse, days, addDays, addMonth, r2, sum, live, COLLS, empty, at, setFrom, cycle, cycleAt, billsFor, summary, today, pace, daily, forecast, balance, months, leftover, planFor, savingsOf, goalPath, typeTrend, amount, revert, merge, same, lastStamp };
   if (typeof module !== 'undefined') module.exports = L; else root.L = L;
 })(this);

@@ -158,3 +158,12 @@ test('sync: an undo or a restored backup wins over the synced copy', () => {
   const all = L.merge(now, old), back = L.revert(all, old, L.lastStamp(all) + 1), out = L.merge(now, back);
   assert.equal(out.exp.find(e => e.id === '1').amount, 10); assert.equal(out.exp.find(e => e.id === '2').del, true);
 });
+
+test('day by day: unknown days, unfinished today, big purchases and direction', () => {
+  const s = mk(9000, 1, '2027-01'); s.exp = [ex('2027-01-01', 600, { pre: true, to: '2027-01-03' }), ...[3, 4, 5, 6].map(d => ex('2027-01-0' + d, 100)), ...[7, 8, 9].map(d => ex('2027-01-0' + d, 200)), ex('2027-01-09', 5000, { big: true }), ex('2027-01-10', 999)];
+  const r = L.daily(s, '2027-01', '2027-01-10');
+  a.equal(r.rows.length, 31); a.equal(r.rows[0].v, null); a.equal(r.rows[2].v, 100); a.equal(r.rows[9].v, 999); a.equal(r.rows[10].v, null);
+  a.deepEqual(r.trend, { k: 3, now: 200, before: 100, diff: 100, dir: 1 }); a.equal(r.big, 5000); a.equal(r.none, 0); a.equal(r.avg, 142.86); a.equal(r.rows[9].avg, null);
+  a.equal(L.daily(s, '2027-01', '2027-01-06').trend, null); // too early
+  const past = L.daily(s, '2027-01', '2027-02-05'); a.equal(past.none, 21); a.equal(past.trend.now, 0); a.equal(past.trend.dir, 0);
+});

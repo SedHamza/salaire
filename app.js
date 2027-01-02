@@ -127,6 +127,14 @@
       ${table([t('month'), t('savings'), t('forecast')], [...r.past.map(x => [my(x.month), dh(x.v), '']), ...r.next.map(x => [my(x.month), '', dh(x.v)])])}</section>`;
   }
 
+  function dailyCard(month) {
+    const r = L.daily(S, month, now()), q = r.trend; if (!r.any) return '';
+    return `<section class="card"><h3>${t('dailyG')}</h3>${q ? `<p class="${q.dir > 0 ? 'bad' : 'ok'}"><b>${q.dir > 0 ? '▲' : q.dir < 0 ? '▼' : '='} ${t(q.dir > 0 ? 'dUp' : q.dir < 0 ? 'dDown' : 'dSame', { n: q.k, a: dh(Math.abs(q.diff)) })}</b></p><p class="mute">${t('dCmp', { n: q.k, a: dh(q.now), b: dh(q.before) })}</p>` : `<p class="mute">${t('dEarly')}</p>`}
+      <div class="facts" style="border:0">${r.avg === null ? '' : `<div><span>${t('dAvg')}</span><b>${dh(r.avg)}</b></div>`}${r.top ? `<div><span>${t('dTop')}</span><b>${dh(r.top.v)}</b><small>${day(r.top.date)}</small></div>` : ''}<div><span>${t('dNone')}</span><b>${r.none}</b></div></div>
+      <div class="legend"><span><b style="background:var(--c1)"></b>${t('dDay')}</span><span><b class="ln" style="color:var(--ink)"></b>${t('dLine')}</span></div>
+      ${plot('daily', { rows: r.rows, label: t('dailyG'), day, tip: x => [day(x.date), x.v === null ? '' : dh(x.v), x.avg === null ? '' : `${dh(x.avg)} ${t('dLine')}`].filter(Boolean).join('\n') })}
+      ${r.big ? `<p class="mute">${t('dBig', { a: dh(r.big) })}</p>` : ''}${table([t('day'), t('spent'), t('dLine')], r.rows.filter(x => x.v !== null).map(x => [day(x.date), dh(x.v), x.avg === null ? '' : dh(x.avg)]))}</section>`;
+  }
   function typeCard(list, s, page) {
     const types = (page === 'bills' ? ['bills'] : page ? allCats() : ['bills', ...allCats()]).filter(c => (c === typePick && !page) || L.typeTrend(S, c, list).rows.some(r => r.v > 0)), name = c => c === 'bills' ? t('bills') : catName(c);
     if (!types.length) return '';
@@ -194,7 +202,7 @@
     expenses() {
       const ms = L.months(S, now(), 120); if (!ms.includes(shown)) shown = cur();
       const s = L.summary(S, shown, now()), at = ms.indexOf(shown), p = at > 0 ? L.summary(S, ms[at - 1]) : null, rows = byDate(s.exp), line = (k, v, sign) => item(t(k), '', (sign || '') + dh(v));
-      return cols(`${pick(ms, shown)}<h2>${t('expenses')}</h2>${list((showAll ? rows : rows.slice(0, 8)).map(expItem), t('noExp'))}${rows.length > 8 && !showAll ? `<p>${btn('showall', t('showAll', { n: rows.length }))}</p>` : ''}${rows.length ? catsCard(s, p) : ''}`,
+      return cols(`${pick(ms, shown)}<h2>${t('expenses')}</h2>${list((showAll ? rows : rows.slice(0, 8)).map(expItem), t('noExp'))}${rows.length > 8 && !showAll ? `<p>${btn('showall', t('showAll', { n: rows.length }))}</p>` : ''}${rows.length ? dailyCard(shown) + catsCard(s, p) : ''}`,
         `<h2>${t('where')}</h2><ul class="list">${line('setup', s.salary)}${line('income', s.extra, '+')}${line('bills', s.billTotal, '−')}${item(t('savings'), '', (s.fromBudget + s.reserve >= 0 ? '−' : '+') + dh(Math.abs(s.fromBudget + s.reserve)))}${item(`<b>${t('spendable')}</b>`, '', dh(s.pool))}${line('spent', s.spent, '−')}${item(`<b>${t('leftMonth')}</b>`, '', `<span class="${s.left < 0 ? 'bad' : ''}">${dh(s.left)}</span>`)}</ul>
         <h2>${t('income')}</h2>${list(byDate(s.inc).map(x => item(esc(x.source), day(x.date), dh(x.amount), del('inc', x.id), 'income')), t('noInc'))}<p>${btn('csv', t('csv'))}</p>${rows.length ? typeCard(ms.slice(Math.max(0, at - 5), at + 1), s, 'expenses') + placeLists(s) : ''}`);
     },
@@ -226,7 +234,7 @@
       const top = Object.entries(wd).sort((a, b) => b[1] - a[1])[0];
       const six = ms.slice(Math.max(0, i - 5), i + 1).map(m => { const x = L.summary(S, m); return { name: my(m, { month: 'short' }), a: x.spent, b: x.saved, tip: `${my(m)}\n${dh(x.spent)} ${t('spent')}\n${dh(x.saved)} ${t('put2')}`, m }; });
             return `${pick(ms, shown)}<div class="facts tiles"><div><span>${t('avg')}</span><b>${dh(L.r2(s.spent / past))}</b></div><div><span>${t('biggest')}</span><b>${big ? dh(big.amount) : '–'}</b>${big ? `<small>${esc(big.title || catName(big.cat))}</small>` : ''}</div><div><span>${t('dayMost')}</span><b>${top ? new Date(2023, 0, 1 + +top[0]).toLocaleDateString(I.locale, { weekday: 'long' }) : '–'}</b></div>${f !== null ? `<div><span>${t('fore')}</span><b class="${f < 0 ? 'bad' : 'ok'}">${f < 0 ? '' : '+'}${dh(f)}</b></div>` : ''}</div>`
-        + cols(`${paceCard(shown)}${catsCard(s, p)}`,
+        + cols(`${paceCard(shown)}${dailyCard(shown)}${catsCard(s, p)}`,
           `${typeCard(ms.slice(Math.max(0, i - 5), i + 1), s)}<section class="card"><h3>${t('sixG')}</h3><div class="legend"><span><b style="background:var(--c1)"></b>${t('spent')}</span><span><b style="background:var(--c3)"></b>${t('put2')}</span></div>${plot('columns', { rows: six, label: t('sixG') })}${table([t('month'), t('spent'), t('put2')], six.map(x => [my(x.m), dh(x.a), dh(x.b)]))}</section>
           ${growthCard(ms, i)}
           ${placeLists(s)}`);

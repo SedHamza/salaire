@@ -27,6 +27,14 @@
       + done.map((r, i) => r.big.length ? `<circle class="dot2" cx="${pts[i][0]}" cy="${pts[i][1]}" r="6"/>` : '').join('')
       + d.rows.map((r, i) => hit(x(i), step, d.tip(r))).join(''));
   }
+  // One bar a day, with the 7-day average as a line.
+  function daily(w, d) {
+    const n = d.rows.length, f = frame(w, 0, Math.max(...d.rows.map(r => r.v || 0))), band = (f.x1 - f.x0) / n, bw = Math.min(18, Math.max(3, band - 2)), x = i => f.x0 + band * (i + .5), y0 = f.y(0);
+    const bar = (c, v) => { const y = f.y(v), r = Math.min(3, bw / 2, y0 - y), a = c - bw / 2; return `<path class="f1" d="M${a} ${y0}V${y + r}Q${a} ${y} ${a + r} ${y}H${a + bw - r}Q${a + bw} ${y} ${a + bw} ${y + r}V${y0}Z"/>`; };
+    const line = d.rows.map((r, i) => r.avg === null ? null : [x(i), f.y(r.avg)]).filter(Boolean);
+    return svg(w, d.label, f.grid + d.rows.map((r, i) => r.v ? bar(x(i), r.v) : '').join('') + (line.length > 1 ? `<path class="avg" d="${path(line)}"/>` : '')
+      + [0, Math.floor(n / 2), n - 1].map(i => `<text x="${x(i)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}">${esc(d.day(d.rows[i].date))}</text>`).join('') + d.rows.map((r, i) => hit(x(i), band, d.tip(r))).join(''));
+  }
   function columns(w, d) {
     const all = d.rows.flatMap(r => d.single ? [r.a] : [r.a, r.b]), f = frame(w, Math.min(...all), Math.max(...all)), band = (f.x1 - f.x0) / d.rows.length, bw = Math.min(24, band / 3);
     const bar = (x, v, c) => { if (!v) return ''; const y0 = f.y(0), y1 = f.y(v), s = v > 0 ? 1 : -1, r = Math.min(4, Math.abs(y1 - y0)); return `<path class="${c}" d="M${x} ${y0}V${y1 + s * r}Q${x} ${y1} ${x + r} ${y1}H${x + bw - r}Q${x + bw} ${y1} ${x + bw} ${y1 + s * r}V${y0}Z"/>`; };
@@ -46,5 +54,5 @@
       + (d.next.length ? `<path class="s3 soon" d="${path(pts.slice(n - 1))}"/>` : '') + `<path class="s3" d="${path(pts.slice(0, n))}"/><circle class="dot3" cx="${last[0]}" cy="${last[1]}" r="5"/>`
       + all.map((r, i) => (i % every === 0 ? `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(r.name)}</text>` : '') + hit(x(i), band, r.tip)).join(''));
   }
-  window.Charts = { pace, columns, growth, road };
+  window.Charts = { pace, daily, columns, growth, road };
 })();
