@@ -167,3 +167,12 @@ test('day by day: unknown days, unfinished today, big purchases and direction', 
   a.equal(L.daily(s, '2027-01', '2027-01-06').trend, null); // too early
   const past = L.daily(s, '2027-01', '2027-02-05'); a.equal(past.none, 21); a.equal(past.trend.now, 0); a.equal(past.trend.dir, 0);
 });
+
+test('limits: kept per month, compared with the same day of last month', () => {
+  const s = mk(9000, 1, '2027-01'); s.set.limits = { food: [{ from: '2027-01', amount: 300 }, { from: '2027-02', amount: 500 }], home: [{ from: '2027-01', amount: 100 }, { from: '2027-02', amount: 0 }] };
+  s.exp = [ex('2027-01-05', 100, { cat: 'food' }), ex('2027-01-20', 250, { cat: 'food' }), ex('2027-02-03', 450, { cat: 'food', big: true }), ex('2027-02-04', 9, { cat: 'home' })];
+  const l = L.limits(s, '2027-02', '2027-02-10', ['2027-01', '2027-02']); a.equal(l.length, 1);
+  const f = l[0]; a.deepEqual([f.cat, f.limit, f.spent, f.left, f.pct, f.before, f.kept, f.judged], ['food', 500, 450, 50, 90, 100, 0, 1]); a.deepEqual(f.rows.map(r => r.lim), [300, 500]);
+  a.equal(L.limits(s, '2027-02', '2027-03-02', ['2027-01', '2027-02'])[0].before, 350); // finished: whole month before
+  a.equal(L.limitAt(s, 'food', '2026-12'), null); a.equal(L.limitOf(s, 'home', '2027-02'), null); a.deepEqual(L.limits(mk(1, 1, '2027-01'), '2027-01', '2027-01-02', ['2027-01']), []);
+});

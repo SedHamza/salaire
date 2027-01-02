@@ -127,6 +127,26 @@
       ${table([t('month'), t('savings'), t('forecast')], [...r.past.map(x => [my(x.month), dh(x.v), '']), ...r.next.map(x => [my(x.month), '', dh(x.v)])])}</section>`;
   }
 
+  const limitSay = x => x.left < 0 ? t('limOver', { a: dh(-x.left) }) : t('limLeft', { a: dh(x.left) });
+  const limitWarn = (cat, date) => { const x = L.limitOf(S, cat, L.cycleAt(S, date).month); return x && x.pct >= 80 ? ` · ${x.left < 0 ? '▲ ' : ''}${catName(cat)}: ${limitSay(x)}` : ''; };
+  function limitsNear() {
+    const l = L.limits(S, cur(), now(), [cur()]).filter(x => x.pct >= 80); if (!l.length) return '';
+    return `<section class="card"><h3>${t('limNear')}</h3>${l.map(x => `<p class="${x.left < 0 ? 'bad' : ''}"><b>${x.left < 0 ? '▲ ' : ''}${esc(catName(x.cat))}</b> · ${limitSay(x)}</p>`).join('')}</section>`;
+  }
+  function limitsCard(month, edit) {
+    const ms = L.months(S, now(), 120), at = ms.indexOf(month), list = ms.slice(Math.max(0, at - 5), at + 1), l = L.limits(S, month, now(), list); if (!l.length && !edit) return '';
+    const one = (x, i) => { const d = x.before === null ? null : L.r2(x.spent - x.before); return `<details ${i ? '' : 'open'}><summary><span class="item"><span class="grow"><b>${esc(catName(x.cat))}</b></span><span class="amt">${t('ofT', { a: num(x.spent), b: dh(x.limit) })}</span></span><div class="meter ${x.left < 0 ? 'full' : ''}" role="img" aria-label="${x.pct}%"><i style="width:${Math.min(100, x.pct)}%"></i></div><span class="${x.left < 0 ? 'bad' : 'mute'}">${x.left < 0 ? '▲ ' : ''}${limitSay(x)} · ${x.pct}%</span></summary>
+      ${d === null ? '' : `<p class="${d > 0 ? 'bad' : 'ok'}"><b>${d > 0 ? '▲' : d < 0 ? '▼' : '='} ${d ? t(d > 0 ? 'limMore' : 'limLess', { a: dh(Math.abs(d)) }) : t('limSame')}</b> <span class="mute">${t(x.running ? 'limThen' : 'limPrev', { a: dh(x.before) })}</span></p>`}${x.judged ? `<p class="mute">${t('limKept', { a: x.kept, b: x.judged })}</p>` : ''}
+      <div class="legend"><span><b style="background:var(--c1)"></b>${t('spent')}</span><span><b style="background:var(--bad)"></b>${t('limAbove')}</span><span><b class="ln dash" style="color:var(--ink)"></b>${t('limit')}</span></div>
+      ${plot('columns', { single: true, label: catName(x.cat), rows: x.rows.map(r => ({ name: my(r.month, { month: 'short' }), a: r.v, lim: r.lim, tip: [my(r.month), dh(r.v), r.lim ? `${t('limit')}: ${dh(r.lim)}` : ''].filter(Boolean).join('\n') })) })}
+      ${table([t('month'), t('spent'), t('limit')], x.rows.map(r => [my(r.month), dh(r.v), r.lim ? dh(r.lim) : '']))}${edit ? btn('limitoff', t('limRemove'), x.cat, 'link') : ''}</details>`; };
+    return `<section class="card lims"><h3>${t('limG')}</h3>${l.length ? l.map(one).join('') : `<p class="mute">${t('limNone')}</p>`}</section>${edit ? box(t('limSet'), `<form data-form="limit"><div class="two"><label>${t('category')}<select name="cat">${allCats().filter(c => !catRow(c).hide).map(c => `<option value="${esc(c)}">${esc(catName(c))}</option>`).join('')}</select></label>${money(t('limMonth'))}</div><p class="mute">${t('limText')}</p>${go()}</form>`, !l.length) : ''}`;
+  }
+  // Every category against every month, in one table.
+  function gridCard(list) {
+    const sums = list.map(m => L.summary(S, m)), rows = allCats().map(c => [c, sums.map(s => s.cats[c] || 0)]).filter(r => r[1].some(Boolean)).sort((a, b) => b[1][list.length - 1] - a[1][list.length - 1]); if (list.length < 2 || !rows.length) return '';
+    return `<section class="card"><h3>${t('gridG')}</h3><div class="scroll"><table><tr><th>${t('category')}</th>${list.map(m => `<th>${my(m, { month: 'short' })}</th>`).join('')}</tr>${rows.map(([c, v]) => `<tr><td>${esc(catName(c))}</td>${v.map((n, i) => { const lim = L.limitAt(S, c, list[i]); return `<td class="${lim && n > lim ? 'bad' : ''}">${lim && n > lim ? '▲ ' : ''}${num(n)}</td>`; }).join('')}</tr>`).join('')}<tr><th>${t('spent')}</th>${sums.map(s => `<th>${num(s.spent)}</th>`).join('')}</tr></table></div></section>`;
+  }
   function dailyCard(month) {
     const r = L.daily(S, month, now()), q = r.trend; if (!r.any) return '';
     return `<section class="card"><h3>${t('dailyG')}</h3>${q ? `<p class="${q.dir > 0 ? 'bad' : 'ok'}"><b>${q.dir > 0 ? '▲' : q.dir < 0 ? '▼' : '='} ${t(q.dir > 0 ? 'dUp' : q.dir < 0 ? 'dDown' : 'dSame', { n: q.k, a: dh(Math.abs(q.diff)) })}</b></p><p class="mute">${t('dCmp', { n: q.k, a: dh(q.now), b: dh(q.before) })}</p>` : `<p class="mute">${t('dEarly')}</p>`}
@@ -192,7 +212,7 @@
         ${d.left < 0 ? `<p>${t('monthOver', { a: dh(-d.left) })}</p>` : (neg && d.tomorrow !== null ? `<p>${t('tomorrow', { a: dh(d.tomorrow) })}</p>` : '') + (f !== null && f < 0 ? `<p>▲ ${t('warn', { a: dh(-f) })}</p>` : '')}
         <div class="bar" aria-hidden="true"><i style="width:${d.pool > 0 ? Math.min(100, d.spent / d.pool * 100) : 100}%"></i></div><div class="facts"><div><span>${t('leftMonth')}</span><b>${dh(d.left)}</b></div><div><span>${t('spentToday')}</span><b>${dh(d.spentToday)}</b></div><div><span>${t('nextPay')}</span><b>${t('days', { n: d.daysLeft })}</b></div></div></section>
         ${d.left < 0 && L.balance(S) > 0 ? `<form class="card" data-form="cover"><p><b>${t('shortQ', { a: dh(-d.left) })}</b></p><div class="two">${accSelect('acc', false, (accs.slice().sort((a, b) => L.balance(S, b.id) - L.balance(S, a.id))[0] || {}).id)}${money(t('amount'), 'amount', `required value="${Math.min(-d.left, Math.max(...accs.map(a => L.balance(S, a.id))))}"`)}</div>${go('take')}</form>` : ''}${accs.length && L.planFor(S, d.month) === null ? `<form class="card" data-form="plan"><p><b>${t('askSave')}</b></p><div class="two">${money(t('amount'), 'amount', `required value="${L.planFor(S, L.addMonth(d.month, -1)) || ''}"`)}${accSelect('acc', false, S.set.plan && S.set.plan.acc)}</div>${go()}</form>` : ''}${heldCard(d)}${left ? `<form class="card" data-form="leftover" data-id="${left.month}"><p><b>${t('leftQ', { a: dh(left.left), m: my(left.month) })}</b></p>${accs.length ? accSelect() : ''}<div class="row">${accs.length ? `<button value="sav">${t('toSav')}</button>` : ''}<button value="month">${t('toMonth')}</button><button value="no">${t('ignore')}</button></div></form>` : ''}
-        <h2>${t('addExp')}</h2><form class="card" data-form="exp" id="expform"><button type="button" class="scan" data-act="scan">${icon('camera')}<span>${t('scan')}</span></button><div id="scanmsg" role="status"></div>${money(t('amount'), 'amount', 'required class="big"')}
+        ${limitsNear()}<h2>${t('addExp')}</h2><form class="card" data-form="exp" id="expform"><button type="button" class="scan" data-act="scan">${icon('camera')}<span>${t('scan')}</span></button><div id="scanmsg" role="status"></div>${money(t('amount'), 'amount', 'required class="big"')}
         <div class="two">${field(t('title'), 'title', `maxlength="60" list="places" autocomplete="off"`)}${field(t('date'), 'date', `type="date" required value="${now()}" min="${firstDay()}" max="${now()}"`)}</div>
         <datalist id="places">${[...new Set(L.live(S.exp).map(e => e.title).filter(Boolean))].slice(-60).map(x => `<option value="${esc(x)}">`).join('')}</datalist>
         ${check(t('big'), 'big')}<div id="cats"><p class="mute">${t('tapCat')}</p><div class="cats">${allCats().filter(c => !hidden.has(c)).map(c => c === 'transport' ? btn('subs', icon(c) + `<span>${esc(catName(c))}</span>`, c) : `<button value="${esc(c)}">${icon(catIcon(c))}<span>${esc(catName(c))}</span></button>`).join('')}</div></div>
@@ -202,9 +222,9 @@
     expenses() {
       const ms = L.months(S, now(), 120); if (!ms.includes(shown)) shown = cur();
       const s = L.summary(S, shown, now()), at = ms.indexOf(shown), p = at > 0 ? L.summary(S, ms[at - 1]) : null, rows = byDate(s.exp), line = (k, v, sign) => item(t(k), '', (sign || '') + dh(v));
-      return cols(`${pick(ms, shown)}<h2>${t('expenses')}</h2>${list((showAll ? rows : rows.slice(0, 8)).map(expItem), t('noExp'))}${rows.length > 8 && !showAll ? `<p>${btn('showall', t('showAll', { n: rows.length }))}</p>` : ''}${rows.length ? dailyCard(shown) + catsCard(s, p) : ''}`,
+      return cols(`${pick(ms, shown)}<h2>${t('expenses')}</h2>${list((showAll ? rows : rows.slice(0, 8)).map(expItem), t('noExp'))}${rows.length > 8 && !showAll ? `<p>${btn('showall', t('showAll', { n: rows.length }))}</p>` : ''}${limitsCard(shown, shown === cur())}${rows.length ? dailyCard(shown) + catsCard(s, p) : ''}`,
         `<h2>${t('where')}</h2><ul class="list">${line('setup', s.salary)}${line('income', s.extra, '+')}${line('bills', s.billTotal, '−')}${item(t('savings'), '', (s.fromBudget + s.reserve >= 0 ? '−' : '+') + dh(Math.abs(s.fromBudget + s.reserve)))}${item(`<b>${t('spendable')}</b>`, '', dh(s.pool))}${line('spent', s.spent, '−')}${item(`<b>${t('leftMonth')}</b>`, '', `<span class="${s.left < 0 ? 'bad' : ''}">${dh(s.left)}</span>`)}</ul>
-        <h2>${t('income')}</h2>${list(byDate(s.inc).map(x => item(esc(x.source), day(x.date), dh(x.amount), del('inc', x.id), 'income')), t('noInc'))}<p>${btn('csv', t('csv'))}</p>${rows.length ? typeCard(ms.slice(Math.max(0, at - 5), at + 1), s, 'expenses') + placeLists(s) : ''}`);
+        <h2>${t('income')}</h2>${list(byDate(s.inc).map(x => item(esc(x.source), day(x.date), dh(x.amount), del('inc', x.id), 'income')), t('noInc'))}<p>${btn('csv', t('csv'))}</p>${rows.length ? typeCard(ms.slice(Math.max(0, at - 5), at + 1), s, 'expenses') + gridCard(ms.slice(Math.max(0, at - 5), at + 1)) + placeLists(s) : ''}`);
     },
     bills() {
       const ms = L.months(S, now(), 120); if (!ms.includes(shown)) shown = cur();
@@ -234,8 +254,8 @@
       const top = Object.entries(wd).sort((a, b) => b[1] - a[1])[0];
       const six = ms.slice(Math.max(0, i - 5), i + 1).map(m => { const x = L.summary(S, m); return { name: my(m, { month: 'short' }), a: x.spent, b: x.saved, tip: `${my(m)}\n${dh(x.spent)} ${t('spent')}\n${dh(x.saved)} ${t('put2')}`, m }; });
             return `${pick(ms, shown)}<div class="facts tiles"><div><span>${t('avg')}</span><b>${dh(L.r2(s.spent / past))}</b></div><div><span>${t('biggest')}</span><b>${big ? dh(big.amount) : '–'}</b>${big ? `<small>${esc(big.title || catName(big.cat))}</small>` : ''}</div><div><span>${t('dayMost')}</span><b>${top ? new Date(2023, 0, 1 + +top[0]).toLocaleDateString(I.locale, { weekday: 'long' }) : '–'}</b></div>${f !== null ? `<div><span>${t('fore')}</span><b class="${f < 0 ? 'bad' : 'ok'}">${f < 0 ? '' : '+'}${dh(f)}</b></div>` : ''}</div>`
-        + cols(`${paceCard(shown)}${dailyCard(shown)}${catsCard(s, p)}`,
-          `${typeCard(ms.slice(Math.max(0, i - 5), i + 1), s)}<section class="card"><h3>${t('sixG')}</h3><div class="legend"><span><b style="background:var(--c1)"></b>${t('spent')}</span><span><b style="background:var(--c3)"></b>${t('put2')}</span></div>${plot('columns', { rows: six, label: t('sixG') })}${table([t('month'), t('spent'), t('put2')], six.map(x => [my(x.m), dh(x.a), dh(x.b)]))}</section>
+        + cols(`${paceCard(shown)}${limitsCard(shown)}${dailyCard(shown)}${catsCard(s, p)}`,
+          `${typeCard(ms.slice(Math.max(0, i - 5), i + 1), s)}${gridCard(ms.slice(Math.max(0, i - 5), i + 1))}<section class="card"><h3>${t('sixG')}</h3><div class="legend"><span><b style="background:var(--c1)"></b>${t('spent')}</span><span><b style="background:var(--c3)"></b>${t('put2')}</span></div>${plot('columns', { rows: six, label: t('sixG') })}${table([t('month'), t('spent'), t('put2')], six.map(x => [my(x.m), dh(x.a), dh(x.b)]))}</section>
           ${growthCard(ms, i)}
           ${placeLists(s)}`);
     },
@@ -268,6 +288,7 @@
 
   /* ---------- "are you sure?" ---------- */
   function whatGoes(act, arg, id) {
+    if (act === 'limitoff') return `${t('limit')} · ${catName(id)} · ${dh(L.limitAt(S, id, cur()))}`;
     if (act === 'planoff') return `${t('monthly')} · ${dh(L.today(S, now()).reserve)}`;
     const x = S[act === 'stop' ? 'bills' : arg].find(y => y.id === id); if (!x) return '';
     const name = x.name || x.title || x.source || x.reason || (arg === 'exp' ? (x.pre ? t('before') : catName(x.cat)) : arg === 'moves' ? t(x.amount > 0 ? 'put' : 'take') : '');
@@ -382,11 +403,12 @@
     async newpin(f) { goodPin(f.a); const r = await C.unlock(vault.pw, f.old, 'pw'); if (!r) throw t('wrongPw'); await savePin(r, f.a); r.fill(0); return t('saved'); },
     async newpw(f) { goodPw(f); const r = await C.unlock(vault.pw, f.old, 'pw'); if (!r) throw t('wrongPw'); vault.pw = await C.lock(r, f.a, 'pw'); vault.wu = stamp(vault.wu); r.fill(0); await persist(); touch(); return t('saved'); },
 
-    exp(f, b) { const a = f.$('amount'), cat = b.value || 'other'; put('exp', { id: uid(), date: f.date, amount: a, cat, sub: b.dataset && b.dataset.sub || '', title: f.title.trim(), big: !!f.big }); return `−${dh(a)} · ${f.title.trim() || catName(cat)}`; },
+    exp(f, b) { const a = f.$('amount'), cat = b.value || 'other'; put('exp', { id: uid(), date: f.date, amount: a, cat, sub: b.dataset && b.dataset.sub || '', title: f.title.trim(), big: !!f.big }); return `−${dh(a)} · ${f.title.trim() || catName(cat)}${limitWarn(cat, f.date)}`; },
+    limit(f) { const a = f.$('amount'), all = S.set.limits || {}; setting({ limits: { ...all, [f.cat]: L.setFrom(all[f.cat] || [], cur(), { amount: a }) } }); return `${catName(f.cat)}: ${dh(a)}`; },
     editexp(f, b, id) {
       const e = S.exp.find(x => x.id === id), amount = f.$('amount');
       put('exp', e.pre ? { ...e, amount } : { ...e, amount, title: f.title.trim(), date: f.date, cat: f.cat, sub: f.cat === 'transport' ? f.sub : '', big: !!f.big });
-      document.querySelectorAll('dialog').forEach(d => d.close()); return t('saved');
+      document.querySelectorAll('dialog').forEach(d => d.close()); return t('saved') + (e.pre ? '' : limitWarn(f.cat, f.date));
     },
     inc(f) { const a = f.$('amount'); put('inc', { id: uid(), date: f.date, amount: a, source: f.source.trim() }); return `+${dh(a)}`; },
     leftover(f, b, m) {
@@ -426,7 +448,7 @@
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-act]'); if (!b) return;
     const [act, arg] = b.dataset.act.split(':'), id = b.dataset.id, before = S && structuredClone(S);
-    if (S && ['del', 'planoff', 'stop'].includes(act) && !b.dataset.sure) {
+    if (S && ['del', 'planoff', 'stop', 'limitoff'].includes(act) && !b.dataset.sure) {
       if (act === 'del' && arg === 'accounts' && L.balance(S, id)) return toast(t('accHas'));
       ask(whatGoes(act, arg, id), act === 'stop').then(yes => { if (yes && S && b.isConnected) { b.dataset.sure = 1; b.click(); } });
       return;
@@ -458,6 +480,7 @@
     if (act === 'subs') { $('#cats').hidden = !!id; $('#subs').hidden = !id; }
     if (act === 'del') { if (arg === 'accounts' && L.balance(S, id)) return toast(t('accHas')); if (arg === 'accounts' && S.set.plan && S.set.plan.acc === id) setting({ plan: null }); change(arg, id, { del: true }); commit(t('removed'), before); }
     if (act === 'planedit') { tab = 'savings'; draw(); const i = $('[data-form=plan]').elements.amount; i.scrollIntoView({ block: 'center' }); i.focus(); i.select(); }
+    if (act === 'limitoff') { const all = S.set.limits; setting({ limits: { ...all, [id]: L.setFrom(all[id], cur(), { amount: 0 }) } }); commit(t('removed'), before); }
     if (act === 'planoff') { const p = S.set.plan; setting({ plan: { ...p, only: { ...p.only, [cur()]: 0 } } }); commit(t('removed'), before); }
     if (act === 'moved') { const d = L.today(S, now()); if (d.reserve > 0) put('moves', { id: uid(), acc: S.set.plan.acc, amount: d.reserve, date: now(), reason: t('monthly'), budget: true }); commit(t('movedOk'), before); }
     if (act === 'skip') { const x = S.billm.find(y => y.id === id + ':' + shown && !y.del); mark(id, { skip: !(x && x.skip), paid: false }); commit(t('saved'), before); }
@@ -493,6 +516,7 @@
   }
   ['pointerover', 'pointerdown', 'focusin'].forEach(n => document.addEventListener(n, tip));
   addEventListener('scroll', () => { $('#tip').style.display = 'none'; }, { passive: true });
+  document.addEventListener('toggle', e => { if (e.target.open && e.target.querySelector('[data-plot]')) paint(); }, true); // a closed chart has no width yet
   let wide = innerWidth; addEventListener('resize', () => { if (innerWidth !== wide) { wide = innerWidth; paint(); } });
 
   /* ---------- auto lock, new day, other tabs ---------- */

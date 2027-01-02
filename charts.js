@@ -36,9 +36,9 @@
       + [0, Math.floor(n / 2), n - 1].map(i => `<text x="${x(i)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}">${esc(d.day(d.rows[i].date))}</text>`).join('') + d.rows.map((r, i) => hit(x(i), band, d.tip(r))).join(''));
   }
   function columns(w, d) {
-    const all = d.rows.flatMap(r => d.single ? [r.a] : [r.a, r.b]), f = frame(w, Math.min(...all), Math.max(...all)), band = (f.x1 - f.x0) / d.rows.length, bw = Math.min(24, band / 3);
+    const all = d.rows.flatMap(r => d.single ? [r.a] : [r.a, r.b]), f = frame(w, Math.min(...all), Math.max(...all, ...d.rows.map(r => r.lim || 0))), band = (f.x1 - f.x0) / d.rows.length, bw = Math.min(24, band / 3);
     const bar = (x, v, c) => { if (!v) return ''; const y0 = f.y(0), y1 = f.y(v), s = v > 0 ? 1 : -1, r = Math.min(4, Math.abs(y1 - y0)); return `<path class="${c}" d="M${x} ${y0}V${y1 + s * r}Q${x} ${y1} ${x + r} ${y1}H${x + bw - r}Q${x + bw} ${y1} ${x + bw} ${y1 + s * r}V${y0}Z"/>`; };
-    return svg(w, d.label, f.grid + d.rows.map((r, i) => { const c = f.x0 + band * (i + .5); const [ca, cb] = d.colors || ['f1', 'f3']; return (d.single ? bar(c - bw / 2, r.a, ca) : bar(c - bw - 1, r.a, ca) + bar(c + 1, r.b, cb)) + `<text x="${c}" y="${H - 8}" text-anchor="middle">${esc(r.name)}</text>` + hit(c, band, r.tip); }).join(''));
+    return svg(w, d.label, f.grid + d.rows.map((r, i) => { const c = f.x0 + band * (i + .5); const [ca, cb] = d.colors || ['f1', 'f3']; return (d.single ? bar(c - bw / 2, r.a, r.lim && r.a > r.lim ? 'fo' : ca) : bar(c - bw - 1, r.a, ca) + bar(c + 1, r.b, cb)) + (r.lim ? `<line class="lim" x1="${c - band / 2}" x2="${c + band / 2}" y1="${f.y(r.lim)}" y2="${f.y(r.lim)}"/>` : '') + `<text x="${c}" y="${H - 8}" text-anchor="middle">${esc(r.name)}</text>` + hit(c, band, r.tip); }).join(''));
   }
   function growth(w, d) {
     const v = d.rows.map(r => r.v), f = frame(w, Math.min(...v), Math.max(...v, d.goal || 0)), band = (f.x1 - f.x0) / d.rows.length, x = i => f.x0 + band * (i + .5), pts = v.map((a, i) => [x(i), f.y(a)]), last = pts[pts.length - 1];

@@ -139,6 +139,19 @@
     const last = rows[rows.length - 1], before = rows.slice(0, -1);
     return { rows, now: last.v, count: last.items.length, share: last.all > 0 ? Math.round(last.v / last.all * 100) : 0, usual: before.length ? r2(sum(before, r => r.v) / before.length) : null, biggest: last.items.reduce((a, x) => !a || x.amount > a.amount ? x : a, null) };
   }
+  // Monthly limit of a category: past months keep the limit they had; null = none.
+  const limitAt = (S, cat, month) => { const x = ((S.set.limits || {})[cat] || []).filter(y => y.from <= month).pop(); return x && x.amount > 0 ? x.amount : null; };
+  const limitOf = (S, cat, month) => { const limit = limitAt(S, cat, month), spent = limit ? summary(S, month).cats[cat] || 0 : 0; return limit && { cat, limit, spent, left: r2(limit - spent), pct: Math.round(spent / limit * 100) }; };
+  // Every limited category for a month, with the months before it. A running month is compared with the same day of the month before.
+  function limits(S, month, date, list) {
+    return Object.keys(S.set.limits || {}).filter(c => limitAt(S, c, month)).map(cat => {
+      const rows = list.map(m => ({ month: m, v: summary(S, m).cats[cat] || 0, lim: limitAt(S, cat, m) })), c = cycle(S, month), running = date < c.next, i = list.indexOf(month);
+      let before = null;
+      if (i > 0) { const p = cycle(S, list[i - 1]), stop = running ? addDays(p.start, days(c.start, date)) : p.next; before = sum(live(S.exp).filter(e => e.cat === cat && e.date >= p.start && e.date < p.next && e.date <= stop), e => e.amount); }
+      const judged = rows.filter(r => r.lim && cycle(S, r.month).next <= date);
+      return { ...limitOf(S, cat, month), rows, running, before, judged: judged.length, kept: judged.filter(r => r.v <= r.lim).length };
+    }).sort((a, b) => b.pct - a.pct);
+  }
   function months(S, date, max) {
     const out = [], first = S.set.salaries[0].from;
     for (let m = cycleAt(S, date).month; m >= first && out.length < max; m = addMonth(m, -1)) out.unshift(m);
@@ -182,6 +195,6 @@
   const same = (a, b) => JSON.stringify(a.set) === JSON.stringify(b.set) && COLLS.every(k => { const o = new Map(b[k].map(x => [x.id, JSON.stringify(x)])); return a[k].length === b[k].length && a[k].every(x => o.get(x.id) === JSON.stringify(x)); });
   const lastStamp = S => COLLS.reduce((m, k) => S[k].reduce((n, x) => Math.max(n, x.u || 0), m), S.set.u || 0);
 
-  const L = { iso, parse, days, addDays, addMonth, r2, sum, live, COLLS, empty, at, setFrom, cycle, cycleAt, billsFor, summary, today, pace, daily, forecast, balance, months, leftover, planFor, savingsOf, goalPath, typeTrend, amount, revert, merge, same, lastStamp };
+  const L = { iso, parse, days, addDays, addMonth, r2, sum, live, COLLS, empty, at, setFrom, cycle, cycleAt, billsFor, summary, today, pace, daily, forecast, balance, months, leftover, planFor, savingsOf, goalPath, typeTrend, limitAt, limitOf, limits, amount, revert, merge, same, lastStamp };
   if (typeof module !== 'undefined') module.exports = L; else root.L = L;
 })(this);

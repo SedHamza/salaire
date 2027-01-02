@@ -1,5 +1,5 @@
 // Kayjib ljdid mn l'internet, w ila ma kaynch kaykhdem b li m9eyed.
-const OCR = 'salaire-ocr-1', C = 'salaire-15', FILES = ['./', 'index.html', 'style.css', 'theme.js', 'icons.js', 'logic.js', 'crypto.js', 'i18n.js', 'charts.js', 'receipt.js', 'scan.js', 'sync.js', 'app.js', 'icon.svg', 'icon.png', 'manifest.json'];
+const OCR = 'salaire-ocr-1', C = 'salaire-16', FILES = ['./', 'index.html', 'style.css', 'theme.js', 'icons.js', 'logic.js', 'crypto.js', 'i18n.js', 'charts.js', 'receipt.js', 'scan.js', 'sync.js', 'app.js', 'icon.svg', 'icon.png', 'manifest.json'];
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('salaire-') && x !== C && x !== OCR).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
